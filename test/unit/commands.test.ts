@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_CONFIG, DEFAULT_STATE, type Config, type State } from '../../src/config.js';
+import { DEFAULT_STATE, type Config, type State } from '../../src/config.js';
+import { makeConfig } from '../helpers/make-config.js';
+import { createQoderCliAdapter } from '../../src/adapters/qoder-cli.js';
 import { log } from '../../src/log.js';
 import {
   COMMANDS,
@@ -19,12 +21,13 @@ import { listSessions, renameSession } from '../../src/bridge/sessions.js';
 function makeCtx(overrides: Partial<CommandContext> = {}): { ctx: CommandContext; replies: string[] } {
   const replies: string[] = [];
   const state: State = structuredClone(DEFAULT_STATE);
-  const config: Config = { ...DEFAULT_CONFIG };
+  const config: Config = makeConfig();
   const ctx: CommandContext = {
     userId: 'u1',
     contextToken: 'tok',
     state,
     config,
+    adapter: createQoderCliAdapter(config),
     reply: async (text) => {
       replies.push(text);
     },
@@ -123,16 +126,16 @@ describe('既有命令处理器', () => {
     ctx.state.sessions.u1 = { sessionId: 's1', updatedAt: 1, turns: 3 };
     expect(await dispatchCommand(ctx, '/status')).toBe(true);
     expect(replies[0]).toContain('工作目录：/work');
-    expect(replies[0]).toContain('后端：qodercli');
+    expect(replies[0]).toContain('CLI：qodercli');
     expect(replies[0]).toContain('Qoder 会话：s1');
     expect(replies[0]).toContain('累计轮次：3');
   });
 
   it('/status 跨后端旧指针应该显示尚未创建并展示当前后端', async () => {
-    const { ctx, replies } = makeCtx({ config: { ...DEFAULT_CONFIG, qoderBin: 'qoderclicn' } });
+    const { ctx, replies } = makeCtx({ config: makeConfig({ cli: { bin: 'qoderclicn' } }) });
     ctx.state.sessions.u1 = { sessionId: 's1', updatedAt: 1, turns: 3, bin: 'qodercli' };
     expect(await dispatchCommand(ctx, '/status')).toBe(true);
-    expect(replies[0]).toContain('后端：qoderclicn');
+    expect(replies[0]).toContain('CLI：qoderclicn');
     expect(replies[0]).toContain('Qoder 会话：（尚未创建）');
     expect(replies[0]).toContain('累计轮次：0');
   });

@@ -6,6 +6,7 @@ import type { Config, State } from '../../config.js';
 import type { log } from '../../log.js';
 import type { listModels } from '../../models.js';
 import type { SessionEntry, deleteSession, listSessions, renameSession } from '../sessions.js';
+import type { AgentAdapter } from '../../adapters/types.js';
 
 /** 一条内置命令的元数据（/help 与 isUnknownCommand 的单一事实来源） */
 export interface CommandDef {
@@ -39,6 +40,8 @@ export interface CommandContext {
   state: State;
   /** 当前生效配置 */
   config: Config;
+  /** 当前适配器（能力位驱动命令可用性） */
+  adapter: AgentAdapter;
   /** 统一回复（内部走 OutboundSession，计入下行额度） */
   reply: (text: string) => Promise<void>;
   /** 桥接工作目录 */

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG, DEFAULT_STATE, ensureDirs, type Config, type State } from '../../src/config.js';
+import { makeConfig as makeBaseConfig } from '../helpers/make-config.js';
 import { MessageItemType, MessageType, type WeixinMessage } from '../../src/weixin/types.js';
 import { createBridgeRuntime, type ServiceDeps } from '../../src/bridge/service.js';
 import type { SessionEntry } from '../../src/bridge/sessions.js';
@@ -34,18 +35,15 @@ afterEach(() => {
  * @param overrides - 覆盖项
  * @returns 配置
  */
-function makeConfig(overrides: Partial<Config> = {}): Config {
-  return {
-    ...DEFAULT_CONFIG,
+function makeConfig(overrides: Record<string, unknown> = {}): Config {
+  return makeBaseConfig({
     baseUrl: 'https://example.test',
     token: 'token',
     ownerUserId: 'u',
-    cwd: '',
-    memoryEnabled: false,
-    personaFile: path.join(root, 'persona.md'),
     inboxDir: path.join(root, 'inbox'),
-    ...overrides,
-  };
+    cli: { bin: 'qodercli', model: '', cwd: '', memory: false, personaFile: path.join(root, 'persona.md') },
+    ...(overrides as object),
+  } as never);
 }
 
 /**

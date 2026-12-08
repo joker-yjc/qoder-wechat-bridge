@@ -12,6 +12,7 @@ import {
   type State,
 } from '../../src/config.js';
 import { log } from '../../src/log.js';
+import { makeConfig as makeBaseConfig } from '../helpers/make-config.js';
 import { createBridgeRuntime, formatPreflightAlert, runService, type ServiceDeps } from '../../src/bridge/service.js';
 import { AlreadyRunningError } from '../../src/bridge/instance-lock.js';
 import type { PreflightResult } from '../../src/bridge/preflight.js';
@@ -54,17 +55,20 @@ const failPreflight: PreflightResult = {
  * 构造配置
  * @returns 配置
  */
-function makeConfig(): Config {
-  return {
-    ...DEFAULT_CONFIG,
+function makeConfig(overrides: Record<string, unknown> = {}): Config {
+  const merged = {
     baseUrl: 'https://example.test',
     token: 'token',
     ownerUserId: 'u',
-    cwd: '',
-    qoderBin: 'qodercli',
-    personaFile: path.join(root, 'persona.md'),
     inboxDir: path.join(root, 'inbox'),
+    ...(overrides as object),
+  } as Record<string, unknown>;
+  merged.cli = {
+    ...makeBaseConfig().cli,
+    personaFile: path.join(root, 'persona.md'),
+    ...((overrides as { cli?: object }).cli ?? {}),
   };
+  return makeBaseConfig(merged as never);
 }
 
 /**
@@ -118,7 +122,7 @@ describe('runService 启动流程', () => {
 
   it('启动日志应该记录后端 bin 与画像', async () => {
     const info = vi.spyOn(log, 'info').mockImplementation(() => undefined);
-    const handle = await runService({ ...makeConfig(), qoderBin: 'qoderclicn' }, makeDeps());
+    const handle = await runService(makeConfig({ cli: { bin: 'qoderclicn' } }), makeDeps());
     await new Promise((resolve) => setTimeout(resolve, 20));
     handle.stop();
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -139,7 +143,7 @@ describe('runService 启动流程', () => {
   it('预检失败日志应该记录实际 bin 与失败 detail', async () => {
     const error = vi.spyOn(log, 'error').mockImplementation(() => undefined);
     const handle = await runService(
-      { ...makeConfig(), qoderBin: 'qoderclicn' },
+      makeConfig({ cli: { bin: 'qoderclicn' } }),
       makeDeps({ runPreflight: vi.fn(async () => failPreflight) }),
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -274,6 +278,19 @@ describe('runService 启动流程', () => {
 
     expect(getUpdates.mock.calls.length).toBeGreaterThanOrEqual(3);
   }, 10_000);
+
+  it('无覆盖启动应保留配置文件里的 cli.*（Block 回归）', async () => {
+    const { saveConfig } = await import('../../src/config.js');
+    saveConfig(makeConfig({ cli: { bin: 'qoderclicn', cwd: '/from-file' } }));
+    const info = vi.spyOn(log, 'info').mockImplementation(() => undefined);
+    const handle = await runService({}, makeDeps());
+    expect(handle.config.cli.bin).toBe('qoderclicn');
+    expect(handle.config.cli.cwd).toBe('/from-file');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    handle.stop();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    info.mockRestore();
+  });
 
   it('应该在主循环启动失败时清理运行记录', async () => {
     const deps = makeDeps({

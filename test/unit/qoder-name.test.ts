@@ -5,6 +5,8 @@ import { runQoder, type QoderRunInput } from '../../src/bridge/qoder.js';
 
 vi.mock('cross-spawn', () => ({ default: vi.fn() }));
 
+const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
 /**
  * 造一个假子进程，捕获 args 并模拟成功结果
  * @returns child 与触发器
@@ -42,6 +44,8 @@ async function captureArgs(overrides: Partial<QoderRunInput> = {}): Promise<stri
     taskId: 't1',
     ...overrides,
   });
+  // cross-spawn 为惰性动态导入：等一拍再取调用参数
+  await tick();
   const args = vi.mocked(spawn).mock.calls[0][1] as string[];
   fake.out(JSON.stringify({ result: 'ok', is_error: false, session_id: 's1' }));
   fake.emit('close', 0);

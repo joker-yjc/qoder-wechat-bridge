@@ -39,8 +39,11 @@ export default defineConfig({
         'src/bridge/service.ts',
         'src/weixin/client.ts',
         'src/weixin/errors.ts',
+        'src/cli-flags.ts',
+        'src/adapters/**/*.ts',
+        'src/plugin/**/*.ts',
       ],
-      exclude: ['src/**/*.d.ts'],
+      exclude: ['src/**/*.d.ts', 'src/adapters/types.ts'],
       thresholds: {
         lines: 95,
       },

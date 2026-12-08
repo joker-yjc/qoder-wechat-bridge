@@ -4,7 +4,6 @@
  * @module bridge/sessions
  */
 import { execFileSync } from 'node:child_process';
-import spawn from 'cross-spawn';
 import { cleanEnv } from './qoder.js';
 
 /** 一条会话清单条目 */
@@ -197,7 +196,7 @@ export function formatSessionList(
  * @param input - 重命名参数
  * @returns 成功或可读失败
  */
-export function renameSession(input: {
+export async function renameSession(input: {
   bin: string;
   cwd: string;
   sessionId: string;
@@ -205,6 +204,8 @@ export function renameSession(input: {
   timeoutMs: number;
   permissionMode: string;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
+  // 纯桌面插件环境不安装 node_modules：cross-spawn 仅在 CLI 路径惰性加载
+  const { default: spawn } = await import('cross-spawn');
   const args = [
     '-p',
     '-o',
@@ -277,12 +278,13 @@ export function renameSession(input: {
  * @param input - 删除参数
  * @returns 成功或可读失败
  */
-export function deleteSession(input: {
+export async function deleteSession(input: {
   bin: string;
   cwd: string;
   index: number;
   timeoutMs: number;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { default: spawn } = await import('cross-spawn');
   const args = ['--delete-session', String(input.index)];
   return new Promise((resolve) => {
     const child = spawn(input.bin, args, {

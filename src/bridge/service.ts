@@ -4,11 +4,12 @@
  */
 import {
   activeSession,
+  applyConfigOverrides,
   clearRunInfo,
-  DEFAULT_CONFIG,
   ensureDirs,
   loadConfig,
   loadState,
+  LEGACY_FLAT_KEY_MAP,
   readRunInfo,
   runInfoPath,
   saveConfig,
@@ -16,6 +17,7 @@ import {
   stateDir,
   writeRunInfo,
   type Config,
+  type ConfigOverrides,
   type OutboxItem,
   type OutboxItemKind,
   type State,
@@ -27,7 +29,10 @@ import { dispatchCommand, findHandler, isUnknownCommand, type CommandContext } f
 import type { PendingDelete } from './commands/types.js';
 import { listSessions, renameSession, deleteSession, type SessionEntry } from './sessions.js';
 import { backendProfile, resolveConfigDir } from './backend.js';
-import { login } from '../weixin/login.js';
+import { createQoderCliAdapter } from '../adapters/qoder-cli.js';
+import { resolveAdapter } from '../adapters/registry.js';
+import type { AgentAdapter } from '../adapters/types.js';
+import type { login } from '../weixin/login.js';
 import {
   extractText,
   getTypingTicket,
@@ -73,6 +78,8 @@ export interface BridgeHandle {
 export interface ServiceDeps {
   sendText?: typeof sendText;
   runQoder?: typeof runQoder;
+  /** 适配器注入；缺省按配置解析（cli 直接可用，desktop 需 runService 预解析后注入） */
+  adapter?: AgentAdapter;
   takePending?: typeof takePending;
   loadPersona?: typeof loadPersona;
   listModels?: typeof listModels;
@@ -214,7 +221,7 @@ function toDeliveryOutcome(err: unknown): DeliveryOutcome {
 export function createBridgeRuntime(initialConfig: Config, state: State, deps: ServiceDeps = {}): BridgeRuntime {
   let config = initialConfig;
   const sendTextFn = deps.sendText ?? sendText;
-  const runQoderFn = deps.runQoder ?? runQoder;
+  const adapter: AgentAdapter = deps.adapter ?? createQoderCliAdapter(initialConfig, deps.runQoder);
   const takePendingFn = deps.takePending ?? takePending;
   const loadPersonaFn = deps.loadPersona ?? loadPersona;
   const listModelsFn = deps.listModels ?? listModels;
@@ -520,6 +527,7 @@ export function createBridgeRuntime(initialConfig: Config, state: State, deps: S
         contextToken,
         state,
         config,
+        adapter,
         reply: async (replyText) => {
           await session.sendSingle(replyText, { kind: 'notice', queueOnFailure: true });
         },
@@ -550,19 +558,21 @@ export function createBridgeRuntime(initialConfig: Config, state: State, deps: S
         return;
       }
 
-      // 调 Qoder
+      // 调 Qoder（经适配器；桌面模式优先使用 /bind 绑定的会话）
+      const binding = state.bindings[userId];
+      const boundSessionId = adapter.capabilities.sessionBinding && binding ? binding.sessionId : undefined;
       const rawRecord = state.sessions[userId];
-      const record = activeSession(state, userId, config.qoderBin);
-      if (rawRecord && !record) {
+      const record = activeSession(state, userId, adapter.id, config.cli.bin);
+      if (rawRecord && !record && adapter.id === 'qoder-cli') {
         log.info('后端已切换，旧会话指针不可续接，将新建会话', {
           userId,
           taskId: id,
-          oldBin: rawRecord.bin ?? DEFAULT_CONFIG.qoderBin,
-          newBin: config.qoderBin,
+          oldBin: rawRecord.bin ?? config.cli.bin,
+          newBin: config.cli.bin,
         });
       }
-      const modelForTask = state.models[userId] ?? config.qoderModel;
-      const persona = loadPersonaFn(config.personaFile);
+      const modelForTask = state.models[userId] ?? '';
+      const persona = adapter.id === 'qoder-cli' ? loadPersonaFn(config.cli.personaFile) : '';
       const nextSnapshot = nodeFingerprintFn();
       const nodeChange = detectNodeChange(nodeSnapshot, nextSnapshot);
       if (nodeChange) {
@@ -579,31 +589,29 @@ export function createBridgeRuntime(initialConfig: Config, state: State, deps: S
       log.info('开始执行 Qoder 任务', {
         userId,
         taskId: id,
-        sessionId: record?.sessionId ?? '(new)',
+        adapter: adapter.id,
+        sessionId: boundSessionId ?? record?.sessionId ?? '(new)',
         cwd: workdir(),
         model: modelForTask || '(default)',
         personaChars: persona.length,
       });
 
-      let result = await runQoderFn({
+      const makeRunInput = (sessionId: string | undefined): Parameters<AgentAdapter['run']>[0] => ({
         prompt: text,
-        cwd: config.cwd.trim() ? config.cwd : undefined,
-        sessionId: record?.sessionId,
-        name: !record?.sessionId ? pendingNames.get(userId) : undefined,
-        timeoutMs: config.qoderTimeoutMs,
-        bin: config.qoderBin,
-        permissionMode: config.permissionMode,
+        sessionId,
+        name: !sessionId ? pendingNames.get(userId) : undefined,
         model: modelForTask || undefined,
-        memory: config.memoryEnabled,
-        appendSystemPrompt: persona || undefined,
-        attachments,
         taskId: id,
+        attachments,
+        appendSystemPrompt: persona || undefined,
         errorMaxChars: config.userErrorMaxChars,
         onStart: (cancel) => {
           taskHandle = { cancel, cancelled: false };
           runningTasks.set(userId, taskHandle);
         },
       });
+
+      let result = await adapter.run(makeRunInput(boundSessionId ?? record?.sessionId));
 
       // 用户通过 /stop 主动终止
       if (taskHandle?.cancelled) {
@@ -614,31 +622,24 @@ export function createBridgeRuntime(initialConfig: Config, state: State, deps: S
       }
 
       // 会话不可续接时降级为新会话重试一次；匹配内部原文而非用户文案，避免中文模板让该路径静默失效
-      if (!result.ok && record?.sessionId && /session|resume|not found/i.test(result.errorDetail ?? '')) {
+      if (!result.ok && (boundSessionId || record?.sessionId) && /session|resume|not found/i.test(result.errorDetail ?? '')) {
         log.warn('续接会话失败，改为新建会话重试', {
           errorDetail: redactSensitive(result.errorDetail ?? '').slice(0, 160),
           errorClass: result.errorClass ?? '',
           errorCode: result.errorCode ?? '',
           taskId: id,
+          adapter: adapter.id,
         });
-        result = await runQoderFn({
-          prompt: text,
-          cwd: config.cwd.trim() ? config.cwd : undefined,
-          name: pendingNames.get(userId),
-          timeoutMs: config.qoderTimeoutMs,
-          bin: config.qoderBin,
-          permissionMode: config.permissionMode,
-          model: modelForTask || undefined,
-          memory: config.memoryEnabled,
-          appendSystemPrompt: persona || undefined,
-          attachments,
-          taskId: id,
-          errorMaxChars: config.userErrorMaxChars,
-          onStart: (cancel) => {
-            taskHandle = { cancel, cancelled: false };
-            runningTasks.set(userId, taskHandle);
-          },
-        });
+        if (boundSessionId) {
+          delete state.bindings[userId];
+          persistState();
+          log.info('绑定任务不可用，已清除绑定', { userId, sessionId: boundSessionId });
+          await session.sendSingle('原绑定的桌面任务已不可用，已解除绑定并改为新会话重试。', {
+            kind: 'notice',
+            queueOnFailure: true,
+          });
+        }
+        result = await adapter.run(makeRunInput(undefined));
       }
 
       if (result.sessionId) {
@@ -646,7 +647,9 @@ export function createBridgeRuntime(initialConfig: Config, state: State, deps: S
           sessionId: result.sessionId,
           updatedAt: Date.now(),
           turns: (record?.turns ?? 0) + 1,
-          bin: config.qoderBin,
+          adapter: adapter.id,
+          ...(adapter.id === 'qoder-cli' ? { bin: config.cli.bin } : {}),
+          ...(result.authorityEndpointId ? { authorityEndpointId: result.authorityEndpointId } : {}),
         };
         persistState();
         // 创建成功后消费待用名，避免后续续接误带 -n
@@ -789,10 +792,10 @@ export function createBridgeRuntime(initialConfig: Config, state: State, deps: S
   }
 
   /**
-   * 当前生效的工作目录：未配置时在主目录下运行全局会话
+   * 当前生效的工作目录：未配置时在主目录下运行全局会话（CLI 专用语义）
    * @returns 绝对路径
    */
-  const workdir = (): string => config.cwd.trim() || os.homedir();
+  const workdir = (): string => config.cli.cwd.trim() || os.homedir();
 
   /**
    * 处理一条入站消息
@@ -1004,17 +1007,23 @@ export function formatPreflightAlert(result: PreflightResult, qoderBin: string):
 
 /**
  * 启动常驻桥接服务
- * @param overrides - 覆盖配置文件中的字段（不落盘）
+ * @param overrides - 覆盖配置文件中的字段（不落盘；兼容旧扁平键）
  * @param deps - 可注入依赖，便于单测
  * @returns 运行句柄
  */
 export async function runService(
-  overrides: Partial<Config> = {},
+  overrides: ConfigOverrides = {},
   deps: ServiceDeps = {},
 ): Promise<BridgeHandle> {
   const pruneDiagnosticsFn = deps.pruneDiagnostics ?? pruneDiagnostics;
   const pruneInboxFn = deps.pruneInbox ?? pruneInbox;
-  const loginFn = deps.login ?? login;
+  const loginFn =
+    deps.login ??
+    (async (...args: Parameters<typeof login>) => {
+      // login 依赖 qrcode 等外部包：仅首次需要扫码时惰性加载
+      const mod = await import('../weixin/login.js');
+      return mod.login(...args);
+    });
   const notifyClientFn = deps.notifyClient ?? notifyClient;
   const getUpdatesFn = deps.getUpdates ?? getUpdates;
   const writeRunInfoFn = deps.writeRunInfo ?? writeRunInfo;
@@ -1024,7 +1033,16 @@ export async function runService(
   const sendTextFn = deps.sendText ?? sendText;
 
   ensureDirs();
-  let config: Config = { ...loadConfig(), ...overrides };
+  const rawOverrides = overrides;
+  let config: Config = applyConfigOverrides(loadConfig(), rawOverrides);
+  // 旧扁平覆盖的 deprecated 提示（仅标准输入为人工/脚本场景提示一次）
+  if (
+    rawOverrides &&
+    typeof rawOverrides === 'object' &&
+    Object.keys(rawOverrides).some((key) => key in LEGACY_FLAT_KEY_MAP)
+  ) {
+    log.warn('检测到旧版配置覆盖键，已自动兼容', { hint: '新结构见 config.cli / config.desktop' });
+  }
   const state: State = loadState();
   try {
     pruneDiagnosticsFn(config.diagnosticRetentionDays);
@@ -1152,7 +1170,7 @@ export async function runService(
       const result = await loginFn();
       log.info(result.message);
       if (!result.connected) throw new Error('微信登录未完成');
-      config = { ...loadConfig(), ...overrides };
+      config = applyConfigOverrides(loadConfig(), rawOverrides);
     }
 
     if (config.botId) {
@@ -1169,8 +1187,28 @@ export async function runService(
       log.warn('配置缺少 botId，跨状态目录互斥不可用', { stateDir: stateDir() });
     }
 
+    const resolved = deps.adapter
+      ? { adapter: deps.adapter, backend: deps.adapter.id === 'qoder-desktop' ? ('desktop' as const) : ('cli' as const) }
+      : await resolveAdapter(config, { runQoder: deps.runQoder });
+    const activeAdapter = resolved.adapter;
+    if (resolved.backend === 'desktop') {
+      const overrideRecord = (rawOverrides ?? {}) as Record<string, unknown>;
+      const cliOverride = (overrideRecord.cli ?? {}) as Record<string, unknown>;
+      const hasCliOnly =
+        overrideRecord.permissionMode !== undefined ||
+        overrideRecord.cwd !== undefined ||
+        cliOverride.permissionMode !== undefined ||
+        cliOverride.cwd !== undefined;
+      if (hasCliOnly) {
+        log.warn(
+          '启动参数 --permission-mode / --cwd 仅作用于 CLI 后端；桌面模式请用 QWB_DESKTOP_PERMISSION_MODE 或配置文件 desktop.*',
+        );
+      }
+    }
+
     runtime = createBridgeRuntime(config, state, {
       ...deps,
+      adapter: activeAdapter,
       isStopping: () => stopping,
       canPersist: () => !lockReleased,
       onSessionExpired: () => {
@@ -1181,54 +1219,75 @@ export async function runService(
     runtime.prune();
     waitForIdleFn = runtime.waitForIdle;
 
-    const preflight = await runPreflightFn({
-      qoderBin: config.qoderBin,
-      versionTimeoutMs: config.preflightVersionTimeoutMs,
-    });
-    if (preflight.ok) {
-      log.info('启动预检通过', {
-        nodeVersion: preflight.node.version,
-        nodePath: preflight.node.execPath,
-        qoderPath: preflight.qodercli?.path ?? '',
-        qoderVersion: preflight.qodercli?.version ?? '',
+    if (activeAdapter.id === 'qoder-cli') {
+      const preflight = await runPreflightFn({
+        qoderBin: config.cli.bin,
+        versionTimeoutMs: config.cli.preflightTimeoutMs,
       });
-    } else {
-      log.error('启动预检失败', {
-        failures: preflight.failures.map((failure) => failure.kind),
-        details: preflight.failures.map((failure) => failure.detail).join('; ').slice(0, 300),
-        qoderBin: config.qoderBin,
-        nodeVersion: preflight.node.version,
-        nodePath: preflight.node.execPath,
-        qoderPath: preflight.qodercli?.path ?? '',
-      });
-      const owner = runtime.getConfig().ownerUserId;
-      const token = owner ? runtime.getState().contextTokens[owner] ?? '' : '';
-      if (token) {
-        try {
-          await sendTextFn({
-            baseUrl: runtime.getConfig().baseUrl,
-            token: runtime.getConfig().token,
-            toUserId: owner,
-            text: formatPreflightAlert(preflight, config.qoderBin),
-            contextToken: token,
-          });
-        } catch (err) {
-          log.warn('预检告警发送失败', { error: String(err) });
+      if (preflight.ok) {
+        log.info('启动预检通过', {
+          nodeVersion: preflight.node.version,
+          nodePath: preflight.node.execPath,
+          qoderPath: preflight.qodercli?.path ?? '',
+          qoderVersion: preflight.qodercli?.version ?? '',
+        });
+      } else {
+        log.error('启动预检失败', {
+          failures: preflight.failures.map((failure) => failure.kind),
+          details: preflight.failures.map((failure) => failure.detail).join('; ').slice(0, 300),
+          qoderBin: config.cli.bin,
+          nodeVersion: preflight.node.version,
+          nodePath: preflight.node.execPath,
+          qoderPath: preflight.qodercli?.path ?? '',
+        });
+        const owner = runtime.getConfig().ownerUserId;
+        const token = owner ? runtime.getState().contextTokens[owner] ?? '' : '';
+        if (token) {
+          try {
+            await sendTextFn({
+              baseUrl: runtime.getConfig().baseUrl,
+              token: runtime.getConfig().token,
+              toUserId: owner,
+              text: formatPreflightAlert(preflight, config.cli.bin),
+              contextToken: token,
+            });
+          } catch (err) {
+            log.warn('预检告警发送失败', { error: String(err) });
+          }
         }
       }
+    } else {
+      log.info('桌面后端跳过 CLI 预检', {
+        adapter: activeAdapter.id,
+        status: activeAdapter.getStatus?.() ?? null,
+      });
     }
 
-    log.info('桥接服务启动', {
-      baseUrl: config.baseUrl,
-      cwd: config.cwd,
-      permissionMode: config.permissionMode,
-      ownerUserId: config.ownerUserId || '(未设置)',
-      token: config.token ? '***' : '(empty)',
-      qoderBin: config.qoderBin,
-      backend: backendProfile(config.qoderBin).kind,
-      memoryEnv: backendProfile(config.qoderBin).memoryEnv,
-      configDir: resolveConfigDir(config.qoderBin),
-    });
+    if (activeAdapter.id === 'qoder-cli') {
+      log.info('桥接服务启动', {
+        baseUrl: config.baseUrl,
+        adapter: activeAdapter.id,
+        cwd: config.cli.cwd,
+        permissionMode: config.cli.permissionMode,
+        ownerUserId: config.ownerUserId || '(未设置)',
+        token: config.token ? '***' : '(empty)',
+        qoderBin: config.cli.bin,
+        backend: backendProfile(config.cli.bin).kind,
+        memoryEnv: backendProfile(config.cli.bin).memoryEnv,
+        configDir: resolveConfigDir(config.cli.bin),
+      });
+    } else {
+      log.info('桥接服务启动', {
+        baseUrl: config.baseUrl,
+        adapter: activeAdapter.id,
+        desktopProfile: config.desktop.profile,
+        desktopPermissionMode: config.desktop.permissionMode,
+        desktopSessionTitle: config.desktop.sessionTitle,
+        ownerUserId: config.ownerUserId || '(未设置)',
+        token: config.token ? '***' : '(empty)',
+        status: activeAdapter.getStatus?.() ?? null,
+      });
+    }
     writeRunInfoFn();
   } catch (err) {
     process.off('SIGINT', onEarlySignal);

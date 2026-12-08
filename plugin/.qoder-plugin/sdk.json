@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "client": {
+    "id": "qoder-wechat-bridge",
+    "displayName": "Qoder WeChat Bridge"
+  },
+  "scopes": [
+    "chatSessions.read",
+    "chatSessions.submit",
+    "chatSessions.control",
+    "chatSessions.write"
+  ]
+}

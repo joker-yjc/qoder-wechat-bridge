@@ -5,6 +5,8 @@
 export {
   DEFAULT_CONFIG,
   DEFAULT_STATE,
+  LEGACY_FLAT_KEY_MAP,
+  applyConfigOverrides,
   clearRunInfo,
   configDir,
   configPath,
@@ -12,8 +14,10 @@ export {
   loadConfig,
   loadState,
   migrateLegacyConfig,
+  normalizeConfigInput,
   normalizeState,
   readRunInfo,
+  resolveBackend,
   runInfoPath,
   saveConfig,
   saveState,
@@ -22,8 +26,15 @@ export {
   writeRunInfo,
 } from './config.js';
 export type {
+  BackendKind,
+  BindingRecord,
+  CliConfig,
   Config,
+  ConfigOverrides,
+  DesktopConfig,
+  DesktopProfileKind,
   LastFailureRecord,
+  LegacyFlatOverrides,
   OutboxItem,
   OutboxItemKind,
   QuarantineItem,
@@ -32,6 +43,21 @@ export type {
   SessionRecord,
   State,
 } from './config.js';
+
+export { createQoderCliAdapter } from './adapters/qoder-cli.js';
+export { resolveAdapter } from './adapters/registry.js';
+export type { AdapterResolution } from './adapters/registry.js';
+export { ApplicationSdk, SdkError } from './adapters/qoder-desktop/sdk.js';
+export { selectDesktopProfile } from './adapters/qoder-desktop/profile.js';
+export type { DesktopProfile } from './adapters/qoder-desktop/profile.js';
+export type {
+  AgentAdapter,
+  AgentCapabilities,
+  AgentRunInput,
+  AgentRunResult,
+  AgentStatus,
+  RemoteSessionInfo,
+} from './adapters/types.js';
 
 export { login } from './weixin/login.js';
 export type { LoginResult } from './weixin/login.js';

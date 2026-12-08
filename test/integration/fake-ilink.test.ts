@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_CONFIG, DEFAULT_STATE, ensureDirs, loadState, saveState, type State } from '../../src/config.js';
+import { DEFAULT_STATE, ensureDirs, loadState, saveState, type State } from '../../src/config.js';
+import { makeConfig as makeBaseConfig } from '../helpers/make-config.js';
 import { MessageItemType, MessageType, type WeixinMessage } from '../../src/weixin/types.js';
 import { runService, type ServiceDeps } from '../../src/bridge/service.js';
 import type { PreflightResult } from '../../src/bridge/preflight.js';
@@ -83,17 +84,18 @@ async function startService(deps: ServiceDeps = {}) {
   if (!fake) throw new Error('fake iLink 未启动');
   return runService(
     {
-      ...DEFAULT_CONFIG,
       baseUrl: fake.baseUrl,
       token: 't',
       ownerUserId: 'u',
-      qoderBin: qoderFixture,
-      cwd: '',
-      personaFile: path.join(root, 'persona.md'),
       inboxDir: path.join(root, 'inbox'),
-      qoderTimeoutMs: 5_000,
-      preflightVersionTimeoutMs: 2_000,
       maxRepliesPerTurn: 9,
+      cli: {
+        bin: qoderFixture,
+        cwd: '',
+        personaFile: path.join(root, 'persona.md'),
+        timeoutMs: 5_000,
+        preflightTimeoutMs: 2_000,
+      },
     },
     { runPreflight: async () => okPreflight, ...deps },
   );
@@ -425,7 +427,7 @@ describe('错误可读性集成测试', () => {
     await sleep();
 
     const state = loadState();
-    const lines = buildStatusLines({ ...DEFAULT_CONFIG, ownerUserId: 'u', token: 't' }, state, {
+    const lines = buildStatusLines(makeBaseConfig({ ownerUserId: 'u', token: 't' }), state, {
       configFile: '/c/config.json',
       stateFile: '/s/state.json',
       personaInfo: '未设置',

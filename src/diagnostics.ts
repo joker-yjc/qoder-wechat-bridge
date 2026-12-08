@@ -44,6 +44,8 @@ export function redactSensitive(text: string): string {
       /\b(token|access_token|refresh_token|secret|cookie|password|authorization)\b\s*[:=]\s*["']?[^\s"',}]{4,}/gi,
       '$1=[REDACTED]',
     )
+    // 桌面插件凭据相关字段：即便当前无写入路径，防御性脱敏
+    .replace(/\b(privateKeyPkcs8Pem|nonce|signature)\b\s*[:=]\s*["']?[^\s"',}]{4,}/gi, '$1=[REDACTED]')
     .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, 'sk-[REDACTED]');
 }
 

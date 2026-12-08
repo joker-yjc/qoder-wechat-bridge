@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG, DEFAULT_STATE, ensureDirs, type Config, type State } from '../../src/config.js';
+import { makeConfig as makeBaseConfig } from '../helpers/make-config.js';
 import { BridgeSendError } from '../../src/weixin/errors.js';
 import { MessageItemType, MessageType, type WeixinMessage } from '../../src/weixin/types.js';
 import { createBridgeRuntime, type ServiceDeps } from '../../src/bridge/service.js';
@@ -28,21 +29,16 @@ afterEach(() => {
  * @param overrides - 覆盖项
  * @returns 配置
  */
-function makeConfig(overrides: Partial<Config> = {}): Config {
-  return {
-    ...DEFAULT_CONFIG,
+function makeConfig(overrides: Record<string, unknown> = {}): Config {
+  return makeBaseConfig({
     baseUrl: 'https://example.test',
     token: 'token',
     ownerUserId: 'u',
-    cwd: '',
-    qoderBin: 'qodercli',
-    qoderModel: '',
-    memoryEnabled: false,
-    personaFile: path.join(root, 'persona.md'),
     inboxDir: path.join(root, 'inbox'),
     maxRepliesPerTurn: 9,
-    ...overrides,
-  };
+    cli: { bin: 'qodercli', model: '', cwd: '', memory: false, personaFile: path.join(root, 'persona.md') },
+    ...(overrides as object),
+  } as never);
 }
 
 /**
@@ -336,7 +332,7 @@ describe('processTask 正常链路', () => {
 
 describe('processTask 后端切换', () => {
   it('跨后端首条消息直接新建：不带 -r、turns 从 1、指针带新 bin', async () => {
-    const { runtime, state, runQoder } = makeRuntime({ qoderBin: 'qoderclicn' });
+    const { runtime, state, runQoder } = makeRuntime({ cli: { bin: 'qoderclicn' } });
     state.sessions.u = { sessionId: 's0', updatedAt: 0, turns: 5, bin: 'qodercli' };
 
     await runtime.processTask('u', 'hello', 'ctx');
@@ -349,7 +345,7 @@ describe('processTask 后端切换', () => {
   });
 
   it('同后端续接不变：带旧 id、turns 累加', async () => {
-    const { runtime, state, runQoder } = makeRuntime({ qoderBin: 'qoderclicn' });
+    const { runtime, state, runQoder } = makeRuntime({ cli: { bin: 'qoderclicn' } });
     state.sessions.u = { sessionId: 's0', updatedAt: 0, turns: 5, bin: 'qoderclicn' };
 
     await runtime.processTask('u', 'hello', 'ctx');
@@ -371,7 +367,7 @@ describe('processTask 后端切换', () => {
   });
 
   it('存量缺 bin 指针在 CN 下视为跨后端新建', async () => {
-    const { runtime, state, runQoder } = makeRuntime({ qoderBin: 'qoderclicn' });
+    const { runtime, state, runQoder } = makeRuntime({ cli: { bin: 'qoderclicn' } });
     state.sessions.u = { sessionId: 's0', updatedAt: 0, turns: 5 };
 
     await runtime.processTask('u', 'hello', 'ctx');

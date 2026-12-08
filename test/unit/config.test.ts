@@ -132,15 +132,18 @@ describe('配置加载与保存', () => {
       ownerUserId: 'owner',
       allowFrom: ['a', 'b'],
       allowFirstSender: true,
-      cwd: '/tmp',
-      permissionMode: 'auto',
-      qoderBin: '/bin/qodercli',
-      qoderModel: 'model-x',
-      memoryEnabled: false,
-      personaFile: '/tmp/persona.md',
       inboxDir: '/tmp/inbox',
       ttsVoice: 'Voice',
-      qoderTimeoutMs: 1234,
+      cli: {
+        cwd: '/tmp',
+        permissionMode: 'auto',
+        bin: '/bin/qodercli',
+        model: 'model-x',
+        memory: false,
+        personaFile: '/tmp/persona.md',
+        timeoutMs: 1234,
+        preflightTimeoutMs: 1500,
+      },
       maxReplyChars: 111,
       maxRepliesPerTurn: 5,
       outboxMaxItems: 10,
@@ -153,7 +156,6 @@ describe('配置加载与保存', () => {
       errorDedupWindowMs: 60000,
       diagnosticMaxBytes: 4096,
       diagnosticRetentionDays: 3,
-      preflightVersionTimeoutMs: 1500,
     });
   });
 
@@ -400,35 +402,35 @@ describe('activeSession 后端过滤', () => {
   const record = { sessionId: 's1', updatedAt: 1, turns: 3 };
 
   it('无记录返回 undefined', () => {
-    expect(activeSession(structuredClone(DEFAULT_STATE), 'u1', 'qodercli')).toBeUndefined();
+    expect(activeSession(structuredClone(DEFAULT_STATE), 'u1', 'qoder-cli', 'qodercli')).toBeUndefined();
   });
 
   it('bin 一致返回记录', () => {
     const state = stateWith({ ...record, bin: 'qoderclicn' });
-    expect(activeSession(state, 'u1', 'qoderclicn')).toEqual({ ...record, bin: 'qoderclicn' });
+    expect(activeSession(state, 'u1', 'qoder-cli', 'qoderclicn')).toEqual({ ...record, bin: 'qoderclicn' });
   });
 
   it('跨后端 kind 返回 undefined', () => {
     const state = stateWith({ ...record, bin: 'qodercli' });
-    expect(activeSession(state, 'u1', 'qoderclicn')).toBeUndefined();
+    expect(activeSession(state, 'u1', 'qoder-cli', 'qoderclicn')).toBeUndefined();
   });
 
   it('存量缺 bin 视为国际版：当前 qodercli 可续接', () => {
-    expect(activeSession(stateWith(record), 'u1', 'qodercli')).toEqual(record);
+    expect(activeSession(stateWith(record), 'u1', 'qoder-cli', 'qodercli')).toEqual(record);
   });
 
   it('存量缺 bin 视为国际版：当前 CN 不可续接', () => {
-    expect(activeSession(stateWith(record), 'u1', 'qoderclicn')).toBeUndefined();
+    expect(activeSession(stateWith(record), 'u1', 'qoder-cli', 'qoderclicn')).toBeUndefined();
   });
 
   it('同 kind 不同写法不误判（qodercli ↔ 绝对路径）', () => {
     const state = stateWith({ ...record, bin: 'qodercli' });
-    expect(activeSession(state, 'u1', '/usr/local/bin/qodercli')).toEqual({ ...record, bin: 'qodercli' });
+    expect(activeSession(state, 'u1', 'qoder-cli', '/usr/local/bin/qodercli')).toEqual({ ...record, bin: 'qodercli' });
   });
 
   it('同 kind 不同写法不误判（qoderclicn ↔ qodercn dispatcher）', () => {
     const state = stateWith({ ...record, bin: 'qoderclicn' });
-    expect(activeSession(state, 'u1', 'qodercn')).toEqual({ ...record, bin: 'qoderclicn' });
+    expect(activeSession(state, 'u1', 'qoder-cli', 'qodercn')).toEqual({ ...record, bin: 'qoderclicn' });
   });
 
   it('normalizeState 透传含 bin 与缺 bin 的会话指针', () => {
@@ -445,7 +447,7 @@ describe('activeSession 后端过滤', () => {
 
   it('损坏的非字符串 bin 视为国际版且不抛错', () => {
     const state = stateWith({ ...record, bin: 123 as unknown as string });
-    expect(activeSession(state, 'u1', 'qodercli')).toEqual({ ...record, bin: 123 });
-    expect(activeSession(state, 'u1', 'qoderclicn')).toBeUndefined();
+    expect(activeSession(state, 'u1', 'qoder-cli', 'qodercli')).toEqual({ ...record, bin: 123 });
+    expect(activeSession(state, 'u1', 'qoder-cli', 'qoderclicn')).toBeUndefined();
   });
 });

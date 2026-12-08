@@ -2,7 +2,6 @@
  * Qoder agent 调用层：通过 qodercli headless 执行一次任务
  * @module bridge/qoder
  */
-import spawn from 'cross-spawn';
 import os from 'node:os';
 import { log } from '../log.js';
 import { writeDiagnostic } from '../diagnostics.js';
@@ -194,7 +193,9 @@ function appendChunk(chunks: Buffer[], currentBytes: number, buf: Buffer): numbe
  * @param input - 调用输入
  * @returns 执行结果
  */
-export function runQoder(input: QoderRunInput): Promise<QoderRunResult> {
+export async function runQoder(input: QoderRunInput): Promise<QoderRunResult> {
+  // 纯桌面插件环境不安装 node_modules：cross-spawn 仅在 CLI 路径惰性加载
+  const { default: spawn } = await import('cross-spawn');
   const startedAt = Date.now();
   const args = ['-p', '-o', 'json', '--permission-mode', input.permissionMode];
   if (input.appendSystemPrompt?.trim()) {

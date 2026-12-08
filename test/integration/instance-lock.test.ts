@@ -8,7 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_CONFIG, ensureDirs, type Config } from '../../src/config.js';
+import { ensureDirs, type Config } from '../../src/config.js';
+import { makeConfig as makeBaseConfig } from '../helpers/make-config.js';
 import { AlreadyRunningError, globalInstancesDir } from '../../src/bridge/instance-lock.js';
 import { runService, type ServiceDeps } from '../../src/bridge/service.js';
 import type { PreflightResult } from '../../src/bridge/preflight.js';
@@ -85,18 +86,19 @@ async function startService(overrides: Partial<Config> = {}, deps: ServiceDeps =
   if (!fake) throw new Error('fake iLink 未启动');
   return runService(
     {
-      ...DEFAULT_CONFIG,
       baseUrl: fake.baseUrl,
       token: 't',
       ownerUserId: 'u',
-      qoderBin: qoderFixture,
-      cwd: '',
-      personaFile: path.join(root, 'persona.md'),
       inboxDir: path.join(root, 'inbox'),
-      qoderTimeoutMs: 5_000,
-      preflightVersionTimeoutMs: 2_000,
-      ...overrides,
-    },
+      cli: {
+        bin: qoderFixture,
+        cwd: '',
+        personaFile: path.join(root, 'persona.md'),
+        timeoutMs: 5_000,
+        preflightTimeoutMs: 2_000,
+      },
+      ...(overrides as Record<string, unknown>),
+    } as never,
     { runPreflight: async () => okPreflight, ...deps },
   );
 }

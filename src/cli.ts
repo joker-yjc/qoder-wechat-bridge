@@ -6,7 +6,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { configPath, loadConfig, loadState, migrateLegacyConfig, readRunInfo, statePath, type Config } from './config.js';
+import {
+  configPath,
+  loadConfig,
+  loadState,
+  migrateLegacyConfig,
+  readRunInfo,
+  statePath,
+  type Config,
+} from './config.js';
 import { runService } from './bridge/service.js';
 import { formatStopOutcome, describeOwner, isAlive, stopExitCode, stopService } from './bridge/lifecycle.js';
 import { AlreadyRunningError, LockIoError } from './bridge/instance-lock.js';
@@ -15,6 +23,9 @@ import { notify } from './notify.js';
 import { sendMediaFile, sendVoiceFromText } from './weixin/send-media.js';
 import { cleanInbox, inboxUsage } from './weixin/media.js';
 import { buildStatusLines, formatBytes } from './status.js';
+import { overridesFromFlags, parseArgs } from './cli-flags.js';
+import { installPlugin, uninstallPlugin } from './plugin/install.js';
+import { describePluginStatus } from './plugin/status.js';
 import { log } from './log.js';
 
 /** 帮助文本 */
@@ -25,14 +36,21 @@ const HELP = `qoder-wechat-bridge — 把个人微信单聊接到本机 Qoder
 
 命令：
   login              扫码登录微信，token 保存到配置文件
-  run                启动常驻桥接服务
+  run                启动常驻桥接服务（后端由配置 backend 决定：auto/cli/desktop）
   stop               停止运行中的桥接服务（launchd 托管时只给出命令）
   notify <内容>      主动推送一条提醒（窗口不可用时自动排队）
   send-file <路径>   发送图片/文件/视频（可选 --text 文案）
   send-voice <文本>  [实验性] 本机 TTS 语音（客户端可能不显示）
   clean              清理入站附件（默认 7 天前；--all 全删）
   status             查看配置、会话与待补发队列
+  plugin install     显示桌面插件 zip 位置与安装步骤（需在桌面扩展页上传并授权）
+  plugin status      查看插件安装/凭据/SDK 连接状态
+  plugin uninstall   卸载桌面桥接插件
   help               显示本帮助
+
+plugin 说明：
+  桌面模式（backend=desktop）需先安装插件并由 Qoder CN 桌面端授权 SDK scope；
+  授权后由桌面端托管桥接进程（不再需要 launchd）。
 
 notify 选项：
   --user <id>        目标账号（默认授权账号）
@@ -47,15 +65,16 @@ send-voice 选项：
   --to <id>          目标账号（默认授权账号）
 
 run 选项（仅本次运行生效，不写入配置文件）：
-  --cwd <dir>                 Qoder 工作目录
-  --permission-mode <mode>    default | accept_edits | dont_ask | bypass_permissions | auto
-  --model <name>              指定模型
-  --qoder-bin <path>          Qoder CLI 命令名或路径（国际版 qodercli / CN qoderclicn，默认 qodercli）
+  --cwd <dir>                 CLI 后端工作目录（映射 cli.cwd）
+  --permission-mode <mode>    CLI 后端权限模式（映射 cli.permissionMode）
+  --model <name>              CLI 后端默认模型（映射 cli.model）
+  --qoder-bin <path>          Qoder CLI 命令名或路径（映射 cli.bin）
   --owner <id>                唯一授权发送者 id
   --allow <id,id>             额外允许的发送者
-  --timeout-ms <ms>           单任务超时
+  --timeout-ms <ms>           CLI 单任务超时（映射 cli.timeoutMs）
   --inbox-dir <dir>           入站附件目录
   --base-url <url>            iLink API 地址
+  桌面模式的后端参数请用环境变量（QWB_DESKTOP_*）或配置文件 desktop.*。
 
 通用选项：
   -h, --help                  显示帮助
@@ -78,69 +97,6 @@ function readVersion(): string {
 }
 
 /**
- * 极简参数解析：支持 --key=value 与 --key value
- * @param argv - 参数数组
- * @returns 位置参数与选项
- */
-function parseArgs(argv: string[]): { positionals: string[]; flags: Map<string, string> } {
-  const positionals: string[] = [];
-  const flags = new Map<string, string>();
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (!arg) continue;
-    if (arg.startsWith('--')) {
-      const eq = arg.indexOf('=');
-      if (eq > -1) {
-        flags.set(arg.slice(2, eq), arg.slice(eq + 1));
-      } else {
-        const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith('-')) {
-          flags.set(arg.slice(2), next);
-          i += 1;
-        } else {
-          flags.set(arg.slice(2), 'true');
-        }
-      }
-    } else if (arg.startsWith('-') && arg.length > 1) {
-      flags.set(arg.replace(/^-+/, ''), 'true');
-    } else {
-      positionals.push(arg);
-    }
-  }
-  return { positionals, flags };
-}
-
-/**
- * 把命令行参数转成配置覆盖
- * @param flags - 解析后的选项
- * @returns 配置覆盖对象
- */
-function overridesFromFlags(flags: Map<string, string>): Partial<Config> {
-  const overrides: Partial<Config> = {};
-  const cwd = flags.get('cwd');
-  if (cwd) overrides.cwd = cwd;
-  const mode = flags.get('permission-mode');
-  if (mode) overrides.permissionMode = mode;
-  const model = flags.get('model');
-  if (model) overrides.qoderModel = model;
-  const bin = flags.get('qoder-bin');
-  if (bin) overrides.qoderBin = bin;
-  const owner = flags.get('owner');
-  if (owner) overrides.ownerUserId = owner;
-  const allow = flags.get('allow');
-  if (allow) overrides.allowFrom = allow.split(',').map((s) => s.trim()).filter(Boolean);
-  const timeout = flags.get('timeout-ms');
-  if (timeout && Number.isFinite(Number(timeout))) overrides.qoderTimeoutMs = Number(timeout);
-  const baseUrl = flags.get('base-url');
-  if (baseUrl) overrides.baseUrl = baseUrl;
-  const inboxDir = flags.get('inbox-dir');
-  if (inboxDir) overrides.inboxDir = inboxDir;
-  const token = flags.get('token');
-  if (token) overrides.token = token;
-  return overrides;
-}
-
-/**
  * status 命令
  */
 function printStatus(): void {
@@ -148,8 +104,8 @@ function printStatus(): void {
   const state = loadState();
   const personaInfo = (() => {
     try {
-      const stat = fs.statSync(config.personaFile);
-      return stat.size > 0 ? `${config.personaFile}（${stat.size} 字节）` : '未设置';
+      const stat = fs.statSync(config.cli.personaFile);
+      return stat.size > 0 ? `${config.cli.personaFile}（${stat.size} 字节）` : '未设置';
     } catch {
       return '未设置';
     }
@@ -185,6 +141,28 @@ async function main(): Promise<void> {
 
   // 兼容项目内旧配置（data/config.json），只在新位置为空时迁移一次
   migrateLegacyConfig(fileURLToPath(new URL('../data/config.json', import.meta.url)));
+
+  if (command === 'plugin') {
+    const sub = positionals[1];
+    const cfg = loadConfig();
+    if (sub === 'install') {
+      const result = await installPlugin(cfg);
+      console.log(result.lines.join('\n'));
+      process.exit(result.ok ? 0 : 1);
+    }
+    if (sub === 'status') {
+      const result = await describePluginStatus(cfg);
+      console.log(result.lines.join('\n'));
+      return;
+    }
+    if (sub === 'uninstall') {
+      const result = await uninstallPlugin(cfg);
+      console.log(result.lines.join('\n'));
+      process.exit(result.ok ? 0 : 1);
+    }
+    console.error('用法：qoder-wechat plugin install|status|uninstall');
+    process.exit(2);
+  }
 
   if (command === 'login') {
     const result = await login({ force: flags.has('force') });
@@ -313,7 +291,12 @@ async function main(): Promise<void> {
   if (command === 'run') {
     try {
       const handle = await runService(overridesFromFlags(flags));
-      log.info('服务已启动', { cwd: handle.config.cwd, mode: handle.config.permissionMode });
+      log.info('服务已启动', {
+        backend: handle.config.backend,
+        cliCwd: handle.config.cli.cwd,
+        cliMode: handle.config.cli.permissionMode,
+        desktopMode: handle.config.desktop.permissionMode,
+      });
     } catch (err) {
       if (err instanceof AlreadyRunningError) {
         console.error(describeOwner(err.owner, err.launchdLabelValue));

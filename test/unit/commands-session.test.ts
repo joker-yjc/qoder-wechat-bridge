@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_CONFIG, DEFAULT_STATE, type Config, type State } from '../../src/config.js';
+import { DEFAULT_STATE, type Config, type State } from '../../src/config.js';
+import { makeConfig } from '../helpers/make-config.js';
+import { createQoderCliAdapter } from '../../src/adapters/qoder-cli.js';
 import { log } from '../../src/log.js';
 import { dispatchCommand, type CommandContext } from '../../src/commands.js';
 import { SessionError, type SessionEntry } from '../../src/bridge/sessions.js';
@@ -19,12 +21,13 @@ const CATALOG: SessionEntry[] = [
 function makeCtx(overrides: Partial<CommandContext> = {}): { ctx: CommandContext; replies: string[] } {
   const replies: string[] = [];
   const state: State = structuredClone(DEFAULT_STATE);
-  const config: Config = { ...DEFAULT_CONFIG };
+  const config: Config = makeConfig();
   const ctx: CommandContext = {
     userId: 'u1',
     contextToken: 'tok',
     state,
     config,
+    adapter: createQoderCliAdapter(config),
     reply: async (text) => {
       replies.push(text);
     },
@@ -43,6 +46,7 @@ function makeCtx(overrides: Partial<CommandContext> = {}): { ctx: CommandContext
     log,
     ...overrides,
   };
+  if (overrides.config) ctx.adapter = createQoderCliAdapter(overrides.config);
   return { ctx, replies };
 }
 
@@ -406,7 +410,7 @@ describe('/delete 两步确认', () => {
 describe('命令处理器后端适配', () => {
   /** CN 后端上下文 */
   function cnCtx() {
-    return makeCtx({ config: { ...DEFAULT_CONFIG, qoderBin: 'qoderclicn' } });
+    return makeCtx({ config: makeConfig({ cli: { bin: 'qoderclicn' } }) });
   }
 
   it('/switch 写指针应该带当前 bin', async () => {

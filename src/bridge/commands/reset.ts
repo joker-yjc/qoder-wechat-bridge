@@ -9,6 +9,7 @@ export const resetCommand: CommandHandler = {
   def: { name: '/reset', usage: '/reset', description: '清空当前会话上下文' },
   handle: async (ctx) => {
     delete ctx.state.sessions[ctx.userId];
+    delete ctx.state.bindings[ctx.userId];
     // 重置后下条消息开新会话，清掉 /new 留下的待用名与 /delete 待确认，避免意外（Minor-5）
     ctx.pendingNames.delete(ctx.userId);
     ctx.pendingDeletes.delete(ctx.userId);

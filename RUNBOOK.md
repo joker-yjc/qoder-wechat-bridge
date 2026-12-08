@@ -178,6 +178,32 @@ node dist/cli.js run --permission-mode dont_ask
 - **`/model` 列不出 CN 自定义模型**：确认 `~/.qoder-cn/settings.json` 的 `providers` 存在；缺失/损坏时自定义列表降级为空（内置模型仍在），不报错。
 - **CN 未登录**：`errorClass=auth`，本机执行 `qoderclicn login`；桌面端数据迁移不等于 CLI 已登录。
 
+### 5.3 桌面模式（Application SDK 插件，v0.7+）
+
+桥接可作为 Qoder CN 桌面端的本地插件运行，微信消息投递为桌面可见任务；由桌面端授权 SDK scope 并托管进程。
+
+```bash
+npm run build && npm run build:plugin    # 生成 dist-plugin/qoder-wechat-bridge
+qwb plugin install                       # 打印包内 zip 路径与桌面上传步骤（CLI 目录安装不再触发授权）
+# → 在 Qoder CN「扩展」页上传该 zip；桌面端弹出「插件 SDK 授权确认」，人工点击接受（Agent 不能代点）
+qwb plugin status                        # 凭据 / 握手 / 桌面任务前 3 条
+launchctl bootout gui/$(id -u)/com.jcyao.qoder-wechat-bridge   # 切换后停旧 launchd（plist 保留，重登录自启）
+```
+
+要点：
+
+- **授权与凭据**：授权后桌面端生成 `~/.qoder-cn/app/sdk-credentials/<profileKey>/<clientId>.json`（0600），并以 `QODER_SDK_CREDENTIAL_FILE` 注入插件进程；桥接不复制、不落盘私钥。
+- **热加载**：CLI 安装插件后，运行中的桌面端会即时感知注册表（实测无需重启桌面）；授权弹窗按桌面端插件页的提示操作。
+- **进程模型**：插件通过 `.qoder-plugin/manifest.json` 的 `desktop.lifecycle` 启停桥接服务（`im/runtime.mjs` → `runService({backend:'desktop'})`）。桌面端退出→桥接停止；桌面端启动→自动恢复。
+- **配置**：Qoder 相关项按端分组为 `cli.*` / `desktop.*`；旧扁平配置与旧 `QWB_*` 环境变量自动兼容（迁移前备份 `config.pre-v0.7.<ts>.json`）。`desktop.permissionMode` 默认 `bypassPermissions`（完全访问），可用 `QWB_DESKTOP_PERMISSION_MODE=auto|accept_edits` 收紧。
+- **排错**：
+  - `plugin status` 显示「未找到凭据」→ 桌面端尚未点授权，或点的是其他插件的授权；重新打开插件页确认。
+  - 显示 `SDK_CLIENT_UNAUTHORIZED` → 授权被撤销/插件被禁用；重新启用并授权。
+  - 显示 `DESKTOP_OFFLINE`/`SDK_ENDPOINT_STALE` → 桌面端未运行或刚重启；桥接会自动重连，稍后重试。
+  - `SDK_VERSION_TOO_OLD` → 升级 Qoder CN 桌面端。
+  - 启动日志出现实例锁冲突 → 旧 launchd 服务仍存活，执行 `qwb uninstall` 后再启用插件。
+- **回退**：`qwb plugin uninstall`（或桌面端移除插件）→ 恢复 `~/.config/qoder-wechat-bridge/config.pre-v0.7.<ts>.json`（0.6.0 不识别分组结构）→ `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.jcyao.qoder-wechat-bridge.plist` 恢复 launchd → 回退 npm 到 0.6.0。
+
 ## 6. 观察与验收
 
 ```bash
@@ -220,3 +246,26 @@ tail -f ~/.local/state/qoder-wechat-bridge/logs/bridge-$(date +%F).jsonl
 - 当前配置为 `ownerUserId` 单人授权 + `bypass_permissions`，等于"你本人可远程指挥本机"。
 - 不要把 `config.json` 提交到仓库或分享；token 权限 600。
 - 长期不用请停止进程并在微信侧解绑。
+
+## 8. 发布与安装（维护者）
+
+版本节奏：`0.6.x`=CLI 单后端；`0.7.0`=桌面插件 + 双后端（首次桌面版）。
+
+发布步骤：
+
+1. 升版本：`npm version <x.y.z> --no-git-tag-version`，同步 README/RUNBOOK 变更说明。
+2. 全量校验：`npm ci && npm run typecheck && npx vitest run --coverage`。
+3. 构建：`npm run build && npm run build:plugin` → 产出 `dist-plugin/qoder-wechat-bridge-<版本>.zip`。
+4. 提交并打 tag：`git add -A && git commit -m "chore(release): <x.y.z> refs #<issue>" && git tag v<x.y.z> && git push origin main --tags`。
+5. GitHub Release：推送 tag 后 `.github/workflows/release.yml` 会自动跑测试、构建并把 zip 作为资产挂到 Release；也可手动：
+   `gh release create v<x.y.z> dist-plugin/qoder-wechat-bridge-<x.y.z>.zip --generate-notes --verify-tag`。
+6. npm：本人执行 `npm publish --access public`（`prepublishOnly` 会自动 typecheck+build+plugin+发布检查）；如需工作流代发：配置仓库 Secret `NPM_TOKEN`，并把仓库 Variable `NPM_PUBLISH` 设为 `true`。
+
+两种安装方式：
+
+- **桌面模式（推荐）**：从 GitHub Release 下载 `qoder-wechat-bridge-<版本>.zip` → Qoder CN「扩展」页上传 → 人工点「插件 SDK 授权确认」→ `qwb plugin status` 校验。
+  升级：先 `qwb plugin uninstall`（或桌面移除），再上传新 zip 授权。
+- **CLI 模式**：`npm i -g @jcyao/qoder-wechat-bridge@<版本>` → `qwb login` → `qwb run`/launchd。
+
+两模式互斥：同一时刻仅一个桥接实例（实例锁），切换先停旧服务：
+`launchctl bootout gui/$(id -u)/com.jcyao.qoder-wechat-bridge`（恢复用 bootstrap 同一 plist）。

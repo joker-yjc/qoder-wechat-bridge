@@ -1,5 +1,7 @@
 /**
  * 配置与运行状态：遵循 XDG 目录规范，支持 QWB_* 环境变量覆盖
+ * 配置按端分组：共享项置顶层，Qoder CLI 专属在 cli.*，桌面端专属在 desktop.*
+ * 旧扁平配置（qoderBin/qoderModel/...）与旧环境变量永久兼容并自动迁移
  * @module config
  */
 import fs from 'node:fs';
@@ -95,8 +97,52 @@ export function clearRunInfo(expectedPid?: number): void {
   }
 }
 
+/** 后端选择：auto 按环境探测，cli / desktop 显式指定 */
+export type BackendKind = 'auto' | 'cli' | 'desktop';
+
+/** 桌面发行版 Profile 选择 */
+export type DesktopProfileKind = 'auto' | 'qoder-cn' | 'qoder-intl';
+
+/** CLI 端专属配置 */
+export interface CliConfig {
+  /** qodercli 可执行文件名或绝对路径（国际版 qodercli / CN qoderclicn） */
+  bin: string;
+  /** 可选模型名，空串表示用 Qoder 默认 */
+  model: string;
+  /** 传给 qodercli --permission-mode 的模式 */
+  permissionMode: string;
+  /** Qoder 会话的工作目录；空串表示不限定（在用户主目录下运行全局会话） */
+  cwd: string;
+  /** 是否在 Qoder 会话中加载长期记忆（QODER_MEMORY_HEADLESS） */
+  memory: boolean;
+  /** 人设文件路径；文件存在时作为 --append-system-prompt 传入 */
+  personaFile: string;
+  /** 单个任务最长执行时间 */
+  timeoutMs: number;
+  /** qodercli --version 预检超时 */
+  preflightTimeoutMs: number;
+}
+
+/** 桌面端专属配置 */
+export interface DesktopConfig {
+  /** 桌面发行版 Profile：auto 按环境识别 */
+  profile: DesktopProfileKind;
+  /** 默认模型，空串表示用执行端默认 */
+  model: string;
+  /** 权限模式（snake_case 沿用 CLI 取值，由适配器映射为官方枚举） */
+  permissionMode: string;
+  /** 提交 + 观测总超时 */
+  timeoutMs: number;
+  /** 新建桌面会话的标题 */
+  sessionTitle: string;
+  /** 凭据文件覆盖路径（调试/status 用）；正常由桌面注入 env */
+  credentialFile: string;
+}
+
 /** 桥接服务配置 */
 export interface Config {
+  /** 后端选择（共享） */
+  backend: BackendKind;
   /** iLink API 基础地址，登录成功后服务端可能下发新的 baseUrl */
   baseUrl: string;
   /** 扫码登录拿到的 Bearer token */
@@ -109,24 +155,10 @@ export interface Config {
   allowFrom: string[];
   /** ownerUserId 为空时是否信任首个发送者（公网部署建议 false） */
   allowFirstSender: boolean;
-  /** Qoder 会话的工作目录；空串表示不限定（在用户主目录下运行全局会话） */
-  cwd: string;
-  /** 传给 qodercli 的权限模式 */
-  permissionMode: string;
-  /** qodercli 可执行文件名或绝对路径 */
-  qoderBin: string;
-  /** 可选模型名，空串表示用 Qoder 默认 */
-  qoderModel: string;
-  /** 是否在 Qoder 会话中加载长期记忆（QODER_MEMORY_HEADLESS） */
-  memoryEnabled: boolean;
-  /** 人设文件路径；文件存在时作为 --append-system-prompt 传入 */
-  personaFile: string;
   /** 入站附件存放目录；默认在状态目录下，可指向磁盘更宽裕的位置 */
   inboxDir: string;
   /** 语音合成发音人（macOS say） */
   ttsVoice: string;
-  /** 单个任务最长执行时间 */
-  qoderTimeoutMs: number;
   /** typing 保活间隔 */
   typingKeepAliveMs: number;
   /** 单条微信消息最大字符数 */
@@ -155,29 +187,83 @@ export interface Config {
   diagnosticMaxBytes: number;
   /** 诊断文件保留天数 */
   diagnosticRetentionDays: number;
-  /** qodercli --version 预检超时 */
-  preflightVersionTimeoutMs: number;
   /** /sessions 清单最多展示条数（控制下行额度） */
   sessionListLimit: number;
+  /** CLI 端专属 */
+  cli: CliConfig;
+  /** 桌面端专属 */
+  desktop: DesktopConfig;
+}
+
+/** 旧扁平覆盖键（编程接口兼容） */
+export type LegacyFlatOverrides = Partial<Record<keyof typeof LEGACY_FLAT_KEY_MAP, unknown>>;
+
+/** 配置覆盖：新结构部分字段（组内亦可部分）+ 旧扁平键兼容 */
+export type ConfigOverrides = Partial<Omit<Config, 'cli' | 'desktop'>> & {
+  cli?: Partial<CliConfig>;
+  desktop?: Partial<DesktopConfig>;
+} & LegacyFlatOverrides;
+
+/** 旧扁平配置键 → 新分组路径（兼容读取与迁移用） */
+export const LEGACY_FLAT_KEY_MAP = {
+  qoderBin: ['cli', 'bin'],
+  qoderModel: ['cli', 'model'],
+  permissionMode: ['cli', 'permissionMode'],
+  cwd: ['cli', 'cwd'],
+  memoryEnabled: ['cli', 'memory'],
+  personaFile: ['cli', 'personaFile'],
+  qoderTimeoutMs: ['cli', 'timeoutMs'],
+  preflightVersionTimeoutMs: ['cli', 'preflightTimeoutMs'],
+} as const;
+
+/** 旧扁平键视图（只读 getter，@deprecated） */
+export interface LegacyFlatView {
+  /** @deprecated 使用 config.cli.bin */
+  readonly qoderBin: string;
+  /** @deprecated 使用 config.cli.model */
+  readonly qoderModel: string;
+  /** @deprecated 使用 config.cli.permissionMode */
+  readonly permissionMode: string;
+  /** @deprecated 使用 config.cli.cwd */
+  readonly cwd: string;
+  /** @deprecated 使用 config.cli.memory */
+  readonly memoryEnabled: boolean;
+  /** @deprecated 使用 config.cli.personaFile */
+  readonly personaFile: string;
+  /** @deprecated 使用 config.cli.timeoutMs */
+  readonly qoderTimeoutMs: number;
+  /** @deprecated 使用 config.cli.preflightTimeoutMs */
+  readonly preflightVersionTimeoutMs: number;
+}
+
+/**
+ * 给对象挂上旧键只读 getter（不可枚举，不参与 JSON 序列化与展开）
+ * @param config - 新结构配置
+ * @returns 带旧键 getter 的配置视图
+ */
+function withLegacyGetters(config: Config): Config & LegacyFlatView {
+  const defs: PropertyDescriptorMap = {};
+  for (const [legacyKey, [group, key]] of Object.entries(LEGACY_FLAT_KEY_MAP)) {
+    defs[legacyKey] = {
+      enumerable: false,
+      configurable: false,
+      get: () => (config[group as 'cli'] as unknown as Record<string, unknown>)[key],
+    };
+  }
+  return Object.defineProperties(config, defs) as Config & LegacyFlatView;
 }
 
 /** 默认配置：面向通用场景，安全优先 */
-export const DEFAULT_CONFIG: Config = {
+export const DEFAULT_CONFIG: Config & LegacyFlatView = withLegacyGetters({
+  backend: 'auto',
   baseUrl: 'https://ilinkai.weixin.qq.com',
   token: '',
   botId: '',
   ownerUserId: '',
   allowFrom: [],
   allowFirstSender: false,
-  cwd: '',
-  permissionMode: 'dont_ask',
-  qoderBin: 'qodercli',
-  qoderModel: '',
-  memoryEnabled: true,
-  personaFile: path.join(configDir(), 'persona.md'),
   inboxDir: path.join(stateDir(), 'inbox'),
   ttsVoice: 'Tingting',
-  qoderTimeoutMs: 10 * 60_000,
   typingKeepAliveMs: 5_000,
   maxReplyChars: 2_000,
   maxRepliesPerTurn: 9,
@@ -192,27 +278,38 @@ export const DEFAULT_CONFIG: Config = {
   errorDedupWindowMs: 10 * 60_000,
   diagnosticMaxBytes: 64 * 1024,
   diagnosticRetentionDays: 7,
-  preflightVersionTimeoutMs: 5_000,
   sessionListLimit: 10,
-};
+  cli: {
+    bin: 'qodercli',
+    model: '',
+    permissionMode: 'dont_ask',
+    cwd: '',
+    memory: true,
+    personaFile: path.join(configDir(), 'persona.md'),
+    timeoutMs: 10 * 60_000,
+    preflightTimeoutMs: 5_000,
+  },
+  desktop: {
+    profile: 'auto',
+    model: '',
+    permissionMode: 'bypass_permissions',
+    timeoutMs: 10 * 60_000,
+    sessionTitle: '微信 (qwb)',
+    credentialFile: '',
+  },
+});
 
-/** 环境变量覆盖表 */
-const ENV_OVERRIDES: ReadonlyArray<[keyof Config, string, (raw: string) => unknown]> = [
+/** 共享环境变量覆盖表 */
+const SHARED_ENV_OVERRIDES: ReadonlyArray<[keyof Config, string, (raw: string) => unknown]> = [
   ['baseUrl', 'QWB_BASE_URL', (v) => v],
   ['token', 'QWB_TOKEN', (v) => v],
   ['botId', 'QWB_BOT_ID', (v) => v],
   ['ownerUserId', 'QWB_OWNER_ID', (v) => v],
   ['allowFrom', 'QWB_ALLOW_FROM', (v) => v.split(',').map((s) => s.trim()).filter(Boolean)],
   ['allowFirstSender', 'QWB_ALLOW_FIRST_SENDER', (v) => v === '1' || v === 'true'],
-  ['cwd', 'QWB_CWD', (v) => v],
-  ['permissionMode', 'QWB_PERMISSION_MODE', (v) => v],
-  ['qoderBin', 'QWB_QODER_BIN', (v) => v],
-  ['qoderModel', 'QWB_MODEL', (v) => v],
-  ['memoryEnabled', 'QWB_MEMORY', (v) => !['0', 'false', 'no', 'off'].includes(v.toLowerCase())],
-  ['personaFile', 'QWB_PERSONA_FILE', (v) => v],
   ['inboxDir', 'QWB_INBOX_DIR', (v) => v],
   ['ttsVoice', 'QWB_TTS_VOICE', (v) => v],
-  ['qoderTimeoutMs', 'QWB_TIMEOUT_MS', (v) => Number(v)],
+  ['typingKeepAliveMs', 'QWB_TYPING_KEEPALIVE_MS', (v) => Number(v)],
   ['maxReplyChars', 'QWB_MAX_REPLY_CHARS', (v) => Number(v)],
   ['maxRepliesPerTurn', 'QWB_MAX_REPLIES', (v) => Number(v)],
   ['outboxMaxItems', 'QWB_OUTBOX_MAX', (v) => Number(v)],
@@ -233,7 +330,6 @@ const ENV_OVERRIDES: ReadonlyArray<[keyof Config, string, (raw: string) => unkno
   ],
   ['diagnosticMaxBytes', 'QWB_DIAG_MAX_BYTES', (v) => Number(v)],
   ['diagnosticRetentionDays', 'QWB_DIAG_RETENTION_DAYS', (v) => Number(v)],
-  ['preflightVersionTimeoutMs', 'QWB_PREFLIGHT_VERSION_TIMEOUT_MS', (v) => Number(v)],
   [
     'sessionListLimit',
     'QWB_SESSION_LIST_LIMIT',
@@ -243,6 +339,41 @@ const ENV_OVERRIDES: ReadonlyArray<[keyof Config, string, (raw: string) => unkno
       return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_CONFIG.sessionListLimit;
     },
   ],
+  ['backend', 'QWB_BACKEND', (v) => (['auto', 'cli', 'desktop'].includes(v) ? v : 'auto')],
+];
+
+/** CLI 端环境变量（新名，优先） */
+const CLI_ENV_OVERRIDES: ReadonlyArray<[keyof CliConfig, string, (raw: string) => unknown]> = [
+  ['bin', 'QWB_CLI_BIN', (v) => v],
+  ['model', 'QWB_CLI_MODEL', (v) => v],
+  ['permissionMode', 'QWB_CLI_PERMISSION_MODE', (v) => v],
+  ['cwd', 'QWB_CLI_CWD', (v) => v],
+  ['memory', 'QWB_CLI_MEMORY', (v) => !['0', 'false', 'no', 'off'].includes(v.toLowerCase())],
+  ['personaFile', 'QWB_CLI_PERSONA_FILE', (v) => v],
+  ['timeoutMs', 'QWB_CLI_TIMEOUT_MS', (v) => Number(v)],
+  ['preflightTimeoutMs', 'QWB_CLI_PREFLIGHT_TIMEOUT_MS', (v) => Number(v)],
+];
+
+/** CLI 端旧环境变量（永久兼容读取，新名优先） */
+const CLI_LEGACY_ENV_OVERRIDES: ReadonlyArray<[keyof CliConfig, string, (raw: string) => unknown]> = [
+  ['bin', 'QWB_QODER_BIN', (v) => v],
+  ['model', 'QWB_MODEL', (v) => v],
+  ['permissionMode', 'QWB_PERMISSION_MODE', (v) => v],
+  ['cwd', 'QWB_CWD', (v) => v],
+  ['memory', 'QWB_MEMORY', (v) => !['0', 'false', 'no', 'off'].includes(v.toLowerCase())],
+  ['personaFile', 'QWB_PERSONA_FILE', (v) => v],
+  ['timeoutMs', 'QWB_TIMEOUT_MS', (v) => Number(v)],
+  ['preflightTimeoutMs', 'QWB_PREFLIGHT_VERSION_TIMEOUT_MS', (v) => Number(v)],
+];
+
+/** 桌面端环境变量 */
+const DESKTOP_ENV_OVERRIDES: ReadonlyArray<[keyof DesktopConfig, string, (raw: string) => unknown]> = [
+  ['profile', 'QWB_DESKTOP_PROFILE', (v) => (['auto', 'qoder-cn', 'qoder-intl'].includes(v) ? v : 'auto')],
+  ['model', 'QWB_DESKTOP_MODEL', (v) => v],
+  ['permissionMode', 'QWB_DESKTOP_PERMISSION_MODE', (v) => v],
+  ['timeoutMs', 'QWB_DESKTOP_TIMEOUT_MS', (v) => Number(v)],
+  ['sessionTitle', 'QWB_DESKTOP_SESSION_TITLE', (v) => v],
+  ['credentialFile', 'QWB_DESKTOP_CREDENTIAL_FILE', (v) => v],
 ];
 
 /** 某个微信用户对应的 Qoder 会话 */
@@ -250,25 +381,50 @@ export interface SessionRecord {
   sessionId: string;
   updatedAt: number;
   turns: number;
-  /** 创建/续接该会话时的后端 bin；存量记录无此字段，视为 DEFAULT_CONFIG.qoderBin（国际版） */
+  /** 记录所属适配器；存量记录无此字段，视为 qoder-cli */
+  adapter?: string;
+  /** CLI 会话创建/续接时的后端 bin（仅 qoder-cli 记录使用） */
   bin?: string;
+  /** 桌面会话的 authority endpoint（仅 qoder-desktop 记录使用，诊断用） */
+  authorityEndpointId?: string;
+}
+
+/** 微信对话 → 桌面任务绑定 */
+export interface BindingRecord {
+  /** 绑定的桌面会话 id */
+  sessionId: string;
+  /** 绑定时的会话标题（展示用） */
+  title: string;
+  /** 绑定时间 */
+  boundAt: number;
 }
 
 /**
- * 取当前后端下的活动会话指针；跨后端（kind 不匹配）返回 undefined
- * 按后端 kind 比较而非原始字符串：同后端不同写法（命令名 ↔ 绝对路径、主程序 ↔ dispatcher）共享会话存储，不应误丢续接
+ * 取当前适配器下的活动会话指针；跨适配器返回 undefined
+ * qoder-cli 额外按后端 kind 比较（同后端不同写法共享会话存储，intl/CN 不共享）
  * @param state - 运行状态
  * @param userId - 微信用户 id
- * @param bin - 当前配置的后端 bin
- * @returns 可续接的指针；无记录或跨后端时 undefined
+ * @param adapterId - 当前适配器 id（qoder-cli / qoder-desktop）
+ * @param bin - 当前 CLI bin（仅 qoder-cli 使用）
+ * @returns 可续接的指针；无记录或跨适配器时 undefined
  */
-export function activeSession(state: State, userId: string, bin: string): SessionRecord | undefined {
+export function activeSession(
+  state: State,
+  userId: string,
+  adapterId: string,
+  bin?: string,
+): SessionRecord | undefined {
   const record = state.sessions[userId];
   if (!record) return undefined;
-  // 手改/损坏的 state 可能把 bin 写成非字符串；收窄后再推导，避免 path.basename 抛错
-  const recordBin =
-    typeof record.bin === 'string' && record.bin.trim() ? record.bin : DEFAULT_CONFIG.qoderBin;
-  return backendProfile(recordBin).kind === backendProfile(bin).kind ? record : undefined;
+  const recordAdapter = typeof record.adapter === 'string' && record.adapter ? record.adapter : 'qoder-cli';
+  if (recordAdapter !== adapterId) return undefined;
+  if (adapterId === 'qoder-cli' && bin) {
+    // 手改/损坏的 state 可能把 bin 写成非字符串；收窄后再推导，避免 path.basename 抛错
+    const recordBin =
+      typeof record.bin === 'string' && record.bin.trim() ? record.bin : DEFAULT_CONFIG.cli.bin;
+    return backendProfile(recordBin).kind === backendProfile(bin).kind ? record : undefined;
+  }
+  return record;
 }
 
 /** 出站消息类别 */
@@ -334,6 +490,8 @@ export interface State {
   /** getUpdates 游标，重启不丢消息 */
   getUpdatesBuf: string;
   sessions: Record<string, SessionRecord>;
+  /** 微信对话 → 桌面任务绑定 */
+  bindings: Record<string, BindingRecord>;
   outbox: OutboxItem[];
   /** 隔离区，重启后不回到 outbox */
   quarantine: QuarantineItem[];
@@ -354,6 +512,7 @@ export const DEFAULT_STATE: State = {
   version: 2,
   getUpdatesBuf: '',
   sessions: {},
+  bindings: {},
   outbox: [],
   quarantine: [],
   quota: { streak: 0, lastAt: 0 },
@@ -385,44 +544,6 @@ function writeAtomic(filePath: string, content: string, mode?: number): void {
 }
 
 /**
- * 读取配置：默认值 <- 配置文件 <- 环境变量
- * @returns 合并后的配置
- */
-export function loadConfig(): Config {
-  let fromFile: Partial<Config> = {};
-  try {
-    fromFile = JSON.parse(fs.readFileSync(configPath(), 'utf-8')) as Partial<Config>;
-  } catch {
-    // 首次运行没有配置文件
-  }
-  const merged: Config = { ...DEFAULT_CONFIG, ...fromFile };
-  // errorDedupWindowMs 必须校验：NaN 会让去重窗口永不过期，用户首次失败后永久只收到 ack，
-  // 是唯一一条把失败方向反转的配置路径。配置文件可能是手写的，值甚至不是 number
-  const dedupWindow = Number(merged.errorDedupWindowMs);
-  merged.errorDedupWindowMs =
-    Number.isFinite(dedupWindow) && dedupWindow > 0 ? dedupWindow : DEFAULT_CONFIG.errorDedupWindowMs;
-  // 配置文件可能手写 0/负数/非数字，清单上限须为正整数，否则截断逻辑失效（Minor-9）
-  const listLimit = Number(merged.sessionListLimit);
-  merged.sessionListLimit =
-    Number.isInteger(listLimit) && listLimit > 0 ? listLimit : DEFAULT_CONFIG.sessionListLimit;
-  for (const [key, envName, parse] of ENV_OVERRIDES) {
-    const raw = process.env[envName];
-    if (raw === undefined || raw === '') continue;
-    (merged as unknown as Record<string, unknown>)[key] = parse(raw);
-  }
-  return merged;
-}
-
-/**
- * 保存配置（含 token，权限 600）
- * @param config - 要保存的配置
- */
-export function saveConfig(config: Config): void {
-  ensureDirs();
-  writeAtomic(configPath(), JSON.stringify(config, null, 2), 0o600);
-}
-
-/**
  * 判断是否为普通对象
  * @param value - 任意值
  * @returns 是否为普通对象
@@ -439,6 +560,274 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 function asNumber(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/** 共享键集合（用于从文件原始对象中挑出共享项） */
+const SHARED_KEYS: ReadonlyArray<keyof Config> = [
+  'backend',
+  'baseUrl',
+  'token',
+  'botId',
+  'ownerUserId',
+  'allowFrom',
+  'allowFirstSender',
+  'inboxDir',
+  'ttsVoice',
+  'typingKeepAliveMs',
+  'maxReplyChars',
+  'maxRepliesPerTurn',
+  'pollTimeoutMs',
+  'outboxMaxItems',
+  'outboxTtlMs',
+  'poisonMaxAttempts',
+  'transientMaxAttempts',
+  'quarantineMaxItems',
+  'quarantineTtlMs',
+  'userErrorMaxChars',
+  'errorDedupWindowMs',
+  'diagnosticMaxBytes',
+  'diagnosticRetentionDays',
+  'sessionListLimit',
+];
+
+/**
+ * 组内逐字段合并：只覆盖 partial 中出现的字段
+ * @param base - 默认组
+ * @param partial - 文件/覆盖提供的组
+ * @returns 合并结果
+ */
+function mergeCli(base: CliConfig, partial: Partial<CliConfig> | undefined): CliConfig {
+  return {
+    bin: typeof partial?.bin === 'string' ? partial.bin : base.bin,
+    model: typeof partial?.model === 'string' ? partial.model : base.model,
+    permissionMode:
+      typeof partial?.permissionMode === 'string' ? partial.permissionMode : base.permissionMode,
+    cwd: typeof partial?.cwd === 'string' ? partial.cwd : base.cwd,
+    memory: typeof partial?.memory === 'boolean' ? partial.memory : base.memory,
+    personaFile: typeof partial?.personaFile === 'string' ? partial.personaFile : base.personaFile,
+    timeoutMs: asNumber(partial?.timeoutMs, base.timeoutMs),
+    preflightTimeoutMs: asNumber(partial?.preflightTimeoutMs, base.preflightTimeoutMs),
+  };
+}
+
+/**
+ * 桌面端组内逐字段合并
+ * @param base - 默认组
+ * @param partial - 文件/覆盖提供的组
+ * @returns 合并结果
+ */
+function mergeDesktop(base: DesktopConfig, partial: Partial<DesktopConfig> | undefined): DesktopConfig {
+  const profile =
+    partial?.profile === 'qoder-cn' || partial?.profile === 'qoder-intl' || partial?.profile === 'auto'
+      ? partial.profile
+      : base.profile;
+  return {
+    profile,
+    model: typeof partial?.model === 'string' ? partial.model : base.model,
+    permissionMode:
+      typeof partial?.permissionMode === 'string' ? partial.permissionMode : base.permissionMode,
+    timeoutMs: asNumber(partial?.timeoutMs, base.timeoutMs),
+    sessionTitle: typeof partial?.sessionTitle === 'string' ? partial.sessionTitle : base.sessionTitle,
+    credentialFile:
+      typeof partial?.credentialFile === 'string' ? partial.credentialFile : base.credentialFile,
+  };
+}
+
+/** 归一化产物 */
+export interface NormalizedConfig {
+  /** 归一后的完整配置（未叠 env） */
+  config: Config;
+  /** 原始文件中命中的旧扁平键 */
+  legacyKeys: string[];
+  /** 原始文件中的未知顶层键（迁移写回时保留） */
+  unknownKeys: Record<string, unknown>;
+}
+
+/**
+ * 把任意来源（文件/覆盖）的配置对象归一为新结构
+ * 支持旧扁平键 → cli.*；组内逐字段合并；未知键原样保留
+ * @param raw - 原始对象
+ * @returns 归一结果
+ */
+export function normalizeConfigInput(raw: unknown): NormalizedConfig {
+  const record = isRecord(raw) ? raw : {};
+  const legacyKeys = Object.keys(LEGACY_FLAT_KEY_MAP).filter((key) => record[key] !== undefined);
+  const legacyCli: Partial<CliConfig> = {};
+  for (const key of legacyKeys) {
+    const [group, field] = LEGACY_FLAT_KEY_MAP[key as keyof typeof LEGACY_FLAT_KEY_MAP];
+    if (group === 'cli') {
+      (legacyCli as unknown as Record<string, unknown>)[field] = record[key];
+    }
+  }
+  const config: Config = {
+    ...DEFAULT_CONFIG,
+    backend:
+      record.backend === 'cli' || record.backend === 'desktop' || record.backend === 'auto'
+        ? record.backend
+        : DEFAULT_CONFIG.backend,
+    cli: mergeCli(DEFAULT_CONFIG.cli, { ...legacyCli, ...(isRecord(record.cli) ? (record.cli as Partial<CliConfig>) : {}) }),
+    desktop: mergeDesktop(
+      DEFAULT_CONFIG.desktop,
+      isRecord(record.desktop) ? (record.desktop as Partial<DesktopConfig>) : undefined,
+    ),
+  };
+  for (const key of SHARED_KEYS) {
+    if (key === 'backend') continue;
+    if (record[key] === undefined) continue;
+    (config as unknown as Record<string, unknown>)[key] = record[key];
+  }
+  // 数值守卫：非法值回退默认（配置可能是手写的）
+  const dedupWindow = Number(config.errorDedupWindowMs);
+  config.errorDedupWindowMs =
+    Number.isFinite(dedupWindow) && dedupWindow > 0 ? dedupWindow : DEFAULT_CONFIG.errorDedupWindowMs;
+  const listLimit = Number(config.sessionListLimit);
+  config.sessionListLimit =
+    Number.isInteger(listLimit) && listLimit > 0 ? listLimit : DEFAULT_CONFIG.sessionListLimit;
+  config.cli.timeoutMs = Number.isFinite(config.cli.timeoutMs) && config.cli.timeoutMs > 0
+    ? config.cli.timeoutMs
+    : DEFAULT_CONFIG.cli.timeoutMs;
+  config.cli.preflightTimeoutMs = Number.isFinite(config.cli.preflightTimeoutMs) && config.cli.preflightTimeoutMs > 0
+    ? config.cli.preflightTimeoutMs
+    : DEFAULT_CONFIG.cli.preflightTimeoutMs;
+  config.desktop.timeoutMs = Number.isFinite(config.desktop.timeoutMs) && config.desktop.timeoutMs > 0
+    ? config.desktop.timeoutMs
+    : DEFAULT_CONFIG.desktop.timeoutMs;
+
+  const known = new Set<string>([...SHARED_KEYS, 'cli', 'desktop', ...Object.keys(LEGACY_FLAT_KEY_MAP)]);
+  const unknownKeys: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (!known.has(key)) unknownKeys[key] = value;
+  }
+  return { config, legacyKeys, unknownKeys };
+}
+
+/**
+ * 把 patch 覆盖叠加到配置上（组内逐字段合并）
+ * 只合并 patch 中显式出现的字段（含旧扁平键），绝不展开默认组，避免空覆盖重置已加载配置
+ * @param base - 基础配置
+ * @param patch - 覆盖（可为旧扁平键）
+ * @returns 新配置
+ */
+export function applyConfigOverrides(base: Config, patch: unknown): Config {
+  const record = isRecord(patch) ? patch : {};
+  const legacyCli: Partial<CliConfig> = {};
+  for (const legacyKey of Object.keys(LEGACY_FLAT_KEY_MAP) as Array<keyof typeof LEGACY_FLAT_KEY_MAP>) {
+    if (record[legacyKey] === undefined) continue;
+    const [, field] = LEGACY_FLAT_KEY_MAP[legacyKey];
+    (legacyCli as unknown as Record<string, unknown>)[field] = record[legacyKey];
+  }
+  const next: Config = { ...base };
+  for (const key of SHARED_KEYS) {
+    if (record[key] !== undefined) (next as unknown as Record<string, unknown>)[key] = record[key];
+  }
+  next.cli = mergeCli(base.cli, {
+    ...legacyCli,
+    ...(isRecord(record.cli) ? (record.cli as Partial<CliConfig>) : {}),
+  });
+  next.desktop = mergeDesktop(
+    base.desktop,
+    isRecord(record.desktop) ? (record.desktop as Partial<DesktopConfig>) : undefined,
+  );
+  return next;
+}
+
+/**
+ * 解析后端：显式配置优先，其次按凭据环境变量探测
+ * @param config - 配置
+ * @param env - 环境变量（默认 process.env）
+ * @returns 生效后端
+ */
+export function resolveBackend(config: Pick<Config, 'backend'>, env: NodeJS.ProcessEnv = process.env): 'cli' | 'desktop' {
+  if (config.backend === 'cli' || config.backend === 'desktop') return config.backend;
+  return env.QODER_SDK_CREDENTIAL_FILE?.trim() ? 'desktop' : 'cli';
+}
+
+/**
+ * 读取配置：默认值 <- 配置文件 <- 环境变量
+ * 旧扁平键自动迁移到 cli.* 并备份原文件；失败不阻断（内存生效、下次重试）
+ * @returns 合并后的配置
+ */
+export function loadConfig(): Config {
+  let raw: unknown = {};
+  try {
+    raw = JSON.parse(fs.readFileSync(configPath(), 'utf-8')) as unknown;
+  } catch {
+    // 首次运行没有配置文件；JSON 非法时维持现状：告警 + 默认值，不覆写
+    try {
+      const text = fs.readFileSync(configPath(), 'utf-8');
+      if (text.trim()) {
+        // 使用 warn 级日志需要 log 模块，这里保持 config 模块零依赖：写 stderr 一次性提示
+        process.stderr.write('[qwb] 配置文件 JSON 非法，已使用默认值（原文件未修改）\n');
+      }
+    } catch {
+      // 文件不存在
+    }
+  }
+  const { config: fileConfig, legacyKeys, unknownKeys } = normalizeConfigInput(raw);
+  // 旧扁平键迁移：备份 + 写回新结构（幂等；失败不阻断）
+  if (legacyKeys.length > 0) {
+    try {
+      ensureDirs();
+      const backup = path.join(configDir(), `config.pre-v0.7.${Date.now()}.json`);
+      fs.copyFileSync(configPath(), backup);
+      const toWrite = { ...unknownKeys, ...fileConfig };
+      writeAtomic(configPath(), JSON.stringify(toWrite, null, 2), 0o600);
+      process.stderr.write(`[qwb] 配置已迁移到分组结构（cli.*），备份：${backup}\n`);
+    } catch (err) {
+      process.stderr.write(`[qwb] 配置迁移写盘失败，本次以内存值运行：${String(err)}\n`);
+    }
+  }
+  // 环境变量覆盖（文件之后）
+  const merged: Config = { ...fileConfig };
+  for (const [key, envName, parse] of SHARED_ENV_OVERRIDES) {
+    const value = process.env[envName];
+    if (value === undefined || value === '') continue;
+    (merged as unknown as Record<string, unknown>)[key] = parse(value);
+  }
+  merged.cli = mergeCli(merged.cli, envCliOverrides(process.env));
+  merged.desktop = mergeDesktop(merged.desktop, envDesktopOverrides(process.env));
+  return merged;
+}
+
+/**
+ * 读取 CLI 组 env：新名优先，旧名 fallback
+ * @param env - 环境变量
+ * @returns CLI 组覆盖
+ */
+function envCliOverrides(env: NodeJS.ProcessEnv): Partial<CliConfig> {
+  const out: Record<string, unknown> = {};
+  for (const [key, legacyName, parse] of CLI_LEGACY_ENV_OVERRIDES) {
+    const value = env[legacyName];
+    if (value !== undefined && value !== '') out[key] = parse(value);
+  }
+  for (const [key, envName, parse] of CLI_ENV_OVERRIDES) {
+    const value = env[envName];
+    if (value !== undefined && value !== '') out[key] = parse(value);
+  }
+  return out as Partial<CliConfig>;
+}
+
+/**
+ * 读取桌面组 env
+ * @param env - 环境变量
+ * @returns 桌面组覆盖
+ */
+function envDesktopOverrides(env: NodeJS.ProcessEnv): Partial<DesktopConfig> {
+  const out: Record<string, unknown> = {};
+  for (const [key, envName, parse] of DESKTOP_ENV_OVERRIDES) {
+    const value = env[envName];
+    if (value !== undefined && value !== '') out[key] = parse(value);
+  }
+  return out as Partial<DesktopConfig>;
+}
+
+/**
+ * 保存配置（含 token，权限 600）
+ * @param config - 要保存的配置
+ */
+export function saveConfig(config: Config): void {
+  ensureDirs();
+  writeAtomic(configPath(), JSON.stringify(config, null, 2), 0o600);
 }
 
 /**
@@ -480,6 +869,37 @@ function normalizeQuarantineItem(raw: Record<string, unknown>): QuarantineItem {
   };
 }
 
+/**
+ * 归一化会话记录（容忍手改/旧版字段）
+ * @param raw - 原始记录
+ * @returns 会话记录；关键字段缺失时返回 null
+ */
+function normalizeSessionRecord(raw: unknown): SessionRecord | null {
+  if (!isRecord(raw) || typeof raw.sessionId !== 'string' || !raw.sessionId) return null;
+  return {
+    sessionId: raw.sessionId,
+    updatedAt: asNumber(raw.updatedAt, 0),
+    turns: asNumber(raw.turns, 0),
+    ...(typeof raw.adapter === 'string' && raw.adapter ? { adapter: raw.adapter } : {}),
+    ...(typeof raw.bin === 'string' ? { bin: raw.bin } : {}),
+    ...(typeof raw.authorityEndpointId === 'string' ? { authorityEndpointId: raw.authorityEndpointId } : {}),
+  };
+}
+
+/**
+ * 归一化绑定记录
+ * @param raw - 原始记录
+ * @returns 绑定记录；关键字段缺失时返回 null
+ */
+function normalizeBinding(raw: unknown): BindingRecord | null {
+  if (!isRecord(raw) || typeof raw.sessionId !== 'string' || !raw.sessionId) return null;
+  return {
+    sessionId: raw.sessionId,
+    title: typeof raw.title === 'string' ? raw.title : '',
+    boundAt: asNumber(raw.boundAt, 0),
+  };
+}
+
 /** 合法的语义类别取值，用于拦截被手改坏的 state.json */
 const ERROR_CLASSES: readonly QoderErrorClass[] = ['model_quota', 'output_limit', 'auth', 'unknown'];
 
@@ -496,8 +916,7 @@ function normalizeLastFailure(raw: unknown): LastFailureRecord | null {
   return {
     kind: typeof raw.kind === 'string' ? raw.kind : 'exit',
     errorClass: ERROR_CLASSES.find((value) => value === raw.errorClass) ?? 'unknown',
-    // errorCode / taskId 会拼进 status 的纯文本行，与活路径共用同一套清洗（审查 N-1）；
-    // kind 不参与渲染，故不清洗
+    // errorCode / taskId 会拼进 status 的纯文本行与活路径共用同一套清洗
     errorCode: sanitizeSingleLine(raw.errorCode, ERROR_CODE_MAX_CHARS),
     exitCode: typeof raw.exitCode === 'number' ? raw.exitCode : null,
     at: asNumber(raw.at, 0),
@@ -516,6 +935,20 @@ export function normalizeState(raw: Record<string, unknown>): State {
     ? raw.quarantine.filter(isRecord).map(normalizeQuarantineItem)
     : [];
   const quotaRaw = isRecord(raw.quota) ? raw.quota : {};
+  const sessions: Record<string, SessionRecord> = {};
+  if (isRecord(raw.sessions)) {
+    for (const [userId, record] of Object.entries(raw.sessions)) {
+      const normalized = normalizeSessionRecord(record);
+      if (normalized) sessions[userId] = normalized;
+    }
+  }
+  const bindings: Record<string, BindingRecord> = {};
+  if (isRecord(raw.bindings)) {
+    for (const [userId, record] of Object.entries(raw.bindings)) {
+      const normalized = normalizeBinding(record);
+      if (normalized) bindings[userId] = normalized;
+    }
+  }
   return {
     ...DEFAULT_STATE,
     ...raw,
@@ -526,7 +959,8 @@ export function normalizeState(raw: Record<string, unknown>): State {
       streak: asNumber(quotaRaw.streak, 0),
       lastAt: asNumber(quotaRaw.lastAt, 0),
     },
-    sessions: isRecord(raw.sessions) ? (raw.sessions as Record<string, SessionRecord>) : {},
+    sessions,
+    bindings,
     seenMessageIds: Array.isArray(raw.seenMessageIds)
       ? raw.seenMessageIds.filter((value): value is string => typeof value === 'string')
       : [],
@@ -565,8 +999,8 @@ export function saveState(state: State): void {
 export function migrateLegacyConfig(legacyPath: string): boolean {
   if (fs.existsSync(configPath()) || !fs.existsSync(legacyPath)) return false;
   try {
-    const legacy = JSON.parse(fs.readFileSync(legacyPath, 'utf-8')) as Partial<Config>;
-    saveConfig({ ...DEFAULT_CONFIG, ...legacy });
+    const legacy = JSON.parse(fs.readFileSync(legacyPath, 'utf-8')) as unknown;
+    saveConfig(normalizeConfigInput(legacy).config);
     return true;
   } catch {
     return false;

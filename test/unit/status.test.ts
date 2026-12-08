@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONFIG, DEFAULT_STATE, type Config, type State } from '../../src/config.js';
+import { DEFAULT_STATE, type Config, type State } from '../../src/config.js';
+import { makeConfig as makeBaseConfig } from '../helpers/make-config.js';
 import { buildStatusLines, formatAge, formatBytes } from '../../src/status.js';
 
 const context = {
@@ -15,8 +16,8 @@ const context = {
  * @param overrides - 覆盖项
  * @returns 配置
  */
-function makeConfig(overrides: Partial<Config> = {}): Config {
-  return { ...DEFAULT_CONFIG, ownerUserId: 'u', token: 't', botId: 'bot', ...overrides };
+function makeConfig(overrides: Record<string, unknown> = {}): Config {
+  return makeBaseConfig({ ownerUserId: 'u', token: 't', botId: 'bot', ...(overrides as object) } as never);
 }
 
 /**
@@ -63,7 +64,7 @@ describe('buildStatusLines', () => {
     expect(lines).toContain('隔离区：0 条');
     expect(lines).toContain('下行额度：正常');
     expect(lines).toContain('附件目录：');
-    expect(lines).toContain('工作目录：/home/u（全局）');
+    expect(lines).toContain('CLI：工作目录 /home/u（全局）｜权限 dont_ask');
   });
 
   it('应该展示最旧消息年龄、字节、隔离区与额度告警', () => {
@@ -108,12 +109,12 @@ describe('buildStatusLines', () => {
       ],
       quota: { streak: 2, lastAt: now },
     });
-    const lines = buildStatusLines(makeConfig({ cwd: '/work', allowFrom: ['x'] }), state, context).join('\n');
+    const lines = buildStatusLines(makeConfig({ cli: { cwd: '/work' }, allowFrom: ['x'] }), state, context).join('\n');
 
     expect(lines).toContain('待补发：2 条（最旧 2 小时前，共 1.0KB）');
     expect(lines).toContain('隔离区：1 条');
     expect(lines).toContain('连续 2 个窗口');
-    expect(lines).toContain('工作目录：/work');
+    expect(lines).toContain('CLI：工作目录 /work｜权限 dont_ask');
     expect(lines).toContain('白名单');
   });
 

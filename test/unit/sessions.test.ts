@@ -15,6 +15,8 @@ import {
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }));
 vi.mock('cross-spawn', () => ({ default: vi.fn() }));
 
+const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
 const UUID1 = '9a113144-7a3b-432f-b5fb-c6b560ccb43a';
 const UUID2 = '3f2c8be1-1111-2222-3333-444455556666';
 const UUID3 = '77aa09d2-aaaa-bbbb-cccc-ddddeeeeffff';
@@ -244,6 +246,7 @@ describe('renameSession', () => {
     const fake = fakeChild();
     vi.mocked(spawn).mockReturnValue(fake.child as never);
     const promise = renameSession(input);
+    await tick();
     const args = vi.mocked(spawn).mock.calls[0][1] as string[];
     expect(args).toContain('-r');
     expect(args).toContain(UUID1);
@@ -259,6 +262,7 @@ describe('renameSession', () => {
     const fake = fakeChild();
     vi.mocked(spawn).mockReturnValue(fake.child as never);
     const promise = renameSession(input);
+    await tick();
     fake.out(JSON.stringify({ is_error: true }));
     fake.emit('close', 0);
     await expect(promise).resolves.toEqual({ ok: false, error: '未生效' });
@@ -268,6 +272,7 @@ describe('renameSession', () => {
     const fake = fakeChild();
     vi.mocked(spawn).mockReturnValue(fake.child as never);
     const promise = renameSession(input);
+    await tick();
     fake.emit('close', 1);
     await expect(promise).resolves.toEqual({ ok: false, error: '失败，请稍后重试' });
   });
@@ -276,6 +281,7 @@ describe('renameSession', () => {
     const fake = fakeChild();
     vi.mocked(spawn).mockReturnValue(fake.child as never);
     const promise = renameSession(input);
+    await tick();
     fake.emit('error', new Error('ENOENT'));
     await expect(promise).resolves.toEqual({ ok: false, error: '无法启动 Qoder CLI' });
   });
@@ -284,16 +290,18 @@ describe('renameSession', () => {
     const fake = fakeChild();
     vi.mocked(spawn).mockReturnValue(fake.child as never);
     const promise = renameSession(input);
+    await tick();
     fake.out('not json');
     fake.emit('close', 0);
     await expect(promise).resolves.toEqual({ ok: false, error: '输出异常' });
   });
 
   it('应该在超时时 kill 并返回失败', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const fake = fakeChild();
     vi.mocked(spawn).mockReturnValue(fake.child as never);
     const promise = renameSession({ ...input, timeoutMs: 100 });
+    await tick();
     vi.advanceTimersByTime(100);
     expect(fake.child.kill).toHaveBeenCalledWith('SIGKILL');
     fake.emit('close', null);
@@ -310,6 +318,7 @@ describe('deleteSession', () => {
     const fake = fakeChild();
     vi.mocked(spawn).mockReturnValue(fake.child as never);
     const promise = deleteSession(input);
+    await tick();
     const args = vi.mocked(spawn).mock.calls[0][1] as string[];
     expect(args).toContain('--delete-session');
     expect(args[args.indexOf('--delete-session') + 1]).toBe('1');
@@ -323,6 +332,7 @@ describe('deleteSession', () => {
     const fake = fakeChild();
     vi.mocked(spawn).mockReturnValue(fake.child as never);
     const promise = deleteSession(input);
+    await tick();
     fake.out('');
     fake.emit('close', 0);
     await expect(promise).resolves.toEqual({ ok: false, error: '未找到该序号的会话或删除失败' });
@@ -333,16 +343,18 @@ describe('deleteSession', () => {
     const fake = fakeChild();
     vi.mocked(spawn).mockReturnValue(fake.child as never);
     const promise = deleteSession(input);
+    await tick();
     fake.emit('error', new Error('ENOENT'));
     await expect(promise).resolves.toEqual({ ok: false, error: '无法启动 Qoder CLI' });
   });
 
   it('应该在超时时 kill 并返回失败', async () => {
     const { deleteSession } = await import('../../src/bridge/sessions.js');
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const fake = fakeChild();
     vi.mocked(spawn).mockReturnValue(fake.child as never);
     const promise = deleteSession({ ...input, timeoutMs: 100 });
+    await tick();
     vi.advanceTimersByTime(100);
     expect(fake.child.kill).toHaveBeenCalledWith('SIGKILL');
     fake.emit('close', null);

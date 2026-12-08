@@ -12,8 +12,12 @@ export const renameCommand: CommandHandler = {
   acceptsArgs: true,
   requiresIdle: true,
   handle: async (ctx, text) => {
+    if (ctx.adapter.id !== 'qoder-cli') {
+      await ctx.reply('桌面模式下请在桌面端重命名任务（/rename 仅 CLI 后端可用）。');
+      return true;
+    }
     const name = text.trim().slice('/rename'.length).trim();
-    const current = activeSession(ctx.state, ctx.userId, ctx.config.qoderBin);
+    const current = activeSession(ctx.state, ctx.userId, ctx.adapter.id, ctx.config.cli.bin);
     if (!current) {
       await ctx.reply('当前没有会话，先发消息创建后再 /rename。');
       return true;
@@ -29,12 +33,12 @@ export const renameCommand: CommandHandler = {
     }
     try {
       const result = await ctx.deps.renameSession({
-        bin: ctx.config.qoderBin,
+        bin: ctx.config.cli.bin,
         cwd: ctx.workdir(),
         sessionId: current.sessionId,
         name,
-        timeoutMs: ctx.config.qoderTimeoutMs,
-        permissionMode: ctx.config.permissionMode,
+        timeoutMs: ctx.config.cli.timeoutMs,
+        permissionMode: ctx.config.cli.permissionMode,
       });
       if (result.ok) await ctx.reply(`已把当前会话重命名为「${name}」。`);
       else await ctx.reply(`重命名失败：${result.error}`);

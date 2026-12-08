@@ -1,0 +1,6 @@
+{
+  "name": "qoder-wechat-bridge-plugin",
+  "version": "0.0.0",
+  "type": "module",
+  "private": true
+}

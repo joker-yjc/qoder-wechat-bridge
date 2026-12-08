@@ -20,6 +20,7 @@ export const newCommand: CommandHandler = {
       }
     }
     delete ctx.state.sessions[ctx.userId];
+    delete ctx.state.bindings[ctx.userId];
     if (name) ctx.pendingNames.set(ctx.userId, name);
     else ctx.pendingNames.delete(ctx.userId);
     ctx.pendingDeletes.delete(ctx.userId);

@@ -1,0 +1,8 @@
+{
+  "extensions": {
+    "desktop.lifecycle": {
+      "activate": { "type": "node", "handler": "./im/start.mjs" },
+      "deactivate": { "type": "node", "handler": "./im/stop.mjs" }
+    }
+  }
+}

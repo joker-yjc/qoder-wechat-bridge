@@ -1,0 +1,18 @@
+#!/bin/sh
+# qwb 启动器：优先全局安装，但必须与插件版本一致；否则用 npx 锁定本插件版本。
+# 插件包不携带 node_modules，不在插件目录内直接执行 dist。
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+VER=$(node -p "require(process.argv[1]).version" "$ROOT/.qoder-plugin/plugin.json" 2>/dev/null || true)
+
+if command -v qoder-wechat >/dev/null 2>&1; then
+  if [ -n "${VER:-}" ] && [ "$(qoder-wechat --version 2>/dev/null || true)" = "$VER" ]; then
+    exec qoder-wechat "$@"
+  fi
+fi
+
+if [ -n "${VER:-}" ]; then
+  exec npx --yes -p "@jcyao/qoder-wechat-bridge@$VER" qoder-wechat "$@"
+fi
+exec npx --yes -p @jcyao/qoder-wechat-bridge qoder-wechat "$@"

@@ -1,6 +1,6 @@
 {
   "name": "@jcyao/qoder-wechat-bridge",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Bridge personal WeChat (iLink/OpenClaw official channel) to a local Qoder agent session.",
   "keywords": [
     "qoder",
@@ -30,6 +30,7 @@
   },
   "files": [
     "dist",
+    "dist-plugin/*.zip",
     "README.md",
     "LICENSE"
   ],
@@ -41,22 +42,24 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "qoder-wechat": "dist/cli.js"
+    "qoder-wechat": "dist/cli.js",
+    "qwb": "dist/cli.js"
   },
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/postbuild.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/postbuild.mjs && node scripts/build-plugin.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "login": "npm run build && node dist/cli.js login",
     "start": "npm run build && node dist/cli.js run",
     "status": "node dist/cli.js status",
-    "prepublishOnly": "npm run typecheck && npm run build && node scripts/check-publish.mjs",
+    "prepublishOnly": "npm run typecheck && npm run build && npm run build:plugin && node scripts/check-publish.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "build:plugin": "node scripts/build-plugin.mjs"
   },
   "dependencies": {
     "cross-spawn": "^7.0.6",

@@ -9,6 +9,8 @@ import { resetCommand } from './bridge/commands/reset.js';
 import { statusCommand } from './bridge/commands/status.js';
 import { modelCommand } from './bridge/commands/model.js';
 import { sessionsCommand } from './bridge/commands/sessions.js';
+import { bindCommand } from './bridge/commands/bind.js';
+import { unbindCommand } from './bridge/commands/unbind.js';
 import { switchCommand } from './bridge/commands/switch.js';
 import { newCommand } from './bridge/commands/new.js';
 import { renameCommand } from './bridge/commands/rename.js';
@@ -23,6 +25,8 @@ export const COMMAND_HANDLERS: CommandHandler[] = [
   modelCommand,
   resetCommand,
   sessionsCommand,
+  bindCommand,
+  unbindCommand,
   switchCommand,
   newCommand,
   renameCommand,

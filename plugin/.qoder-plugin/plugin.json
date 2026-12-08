@@ -1,0 +1,15 @@
+{
+  "name": "qoder-wechat-bridge",
+  "version": "0.0.0",
+  "displayName": "Qoder WeChat Bridge",
+  "description": "Bridge personal WeChat to Qoder desktop sessions via the Application SDK.",
+  "author": {
+    "name": "joke_yao"
+  },
+  "license": "MIT",
+  "keywords": [
+    "wechat",
+    "im",
+    "communication"
+  ]
+}

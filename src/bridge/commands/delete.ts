@@ -15,8 +15,12 @@ export const deleteCommand: CommandHandler = {
   acceptsArgs: true,
   requiresIdle: true,
   handle: async (ctx, text) => {
+    if (ctx.adapter.id !== 'qoder-cli') {
+      await ctx.reply('桌面模式下请在桌面端删除任务（/delete 仅 CLI 后端可用）。');
+      return true;
+    }
     const arg = text.trim().slice('/delete'.length).trim();
-    const bin = ctx.config.qoderBin;
+    const bin = ctx.config.cli.bin;
     const cwd = ctx.workdir();
 
     // 第二步：/delete yes <序号>
