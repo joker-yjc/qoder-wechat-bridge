@@ -323,6 +323,7 @@ describe('附件 staging', () => {
     const chunkCalls = ctx.stageInputs.filter((input) => typeof input.offset === 'number');
     expect(chunkCalls.length).toBe(3);
     expect(chunkCalls[0]!.kind).toBe('file');
+    expect(chunkCalls[0]!.name).toBe('big.bin');
     expect(ctx.submitInputs[0]!.attachments).toEqual(['stg-2']);
   });
   it('小图片走单发并携带 base64/sha256', async () => {
@@ -336,6 +337,7 @@ describe('附件 staging', () => {
     expect(result.ok).toBe(true);
     const stage = ctx.stageInputs[0]!;
     expect(stage.kind).toBe('image');
+    expect(stage.name).toBe('a.png');
     expect(stage.size).toBe(9);
     expect(String(stage.sha256)).toMatch(/^[0-9a-f]{64}$/);
     expect(String(stage.data)).toBe(Buffer.from('png-bytes').toString('base64'));

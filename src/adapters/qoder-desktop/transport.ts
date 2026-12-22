@@ -339,6 +339,7 @@ async function stageAttachments(
       session,
       inputId,
       attachmentId: randomUUID(),
+      name: path.basename(file),
       kind: image ? 'image' : 'file',
       mimeType: mime,
       size: stat.size,
