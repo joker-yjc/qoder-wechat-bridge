@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-latest
+    # 构建与打包无 macOS 依赖；macos-latest（arm64）共享池容量紧张，排队 15 分钟抢不到 runner 会被取消
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
