@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Config } from '../../config.js';
+import { toDesktopModelId } from '../../models.js';
 import { truncateGraphemes } from '../../bridge/failure.js';
 import type {
   AgentAdapter,
@@ -490,7 +491,8 @@ export async function createDesktopAdapter(
       }
       const descriptor: SdkDescriptor = conn.descriptor;
       // 需求 5.10：桌面默认模型在未指定 /model 时生效
-      const effectiveModel = (input.model || config.desktop.model || '').trim() || undefined;
+      const rawModel = (input.model || config.desktop.model || '').trim();
+      const effectiveModel = rawModel ? toDesktopModelId(rawModel) : undefined;
       const session: SessionRef = {
         authorityEndpointId: descriptor.endpointId,
         sessionId: input.sessionId || randomUUID(),

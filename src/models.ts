@@ -81,6 +81,48 @@ function listCustomModels(bin: string): ModelOption[] {
 let cache: { bin: string; at: number; options: ModelOption[] } | null = null;
 const CACHE_TTL_MS = 5 * 60_000;
 
+/** 桌面端内置模型展示名 → Application SDK modelKey */
+const DESKTOP_BUILTIN_MODEL_KEYS: Record<string, string> = {
+  Auto: 'auto',
+  Fast: 'fast',
+  'Qwen4-Max': 'qmodel_latest',
+  'Qwen3.8-Max': 'qmodel_38max',
+  'Qwen3.8-Flash': 'qfmodel',
+  'Step-5': 'jmodel',
+  'GLM-5.4': 'gmodel_latest',
+  'GLM-5.3': 'gmodel',
+  'GLM-5.3-Flash': 'gfmodel',
+  'Kimi-K3.1-Pro': 'kmodel_latest',
+  'Kimi-K3.2-Flash': 'kmodel',
+  'DeepSeek-V4-Pro': 'dmodel',
+  'DeepSeek-Flash': 'dfmodel',
+  'MiniMax-M4': 'mmodel_latest',
+  'MiniMax-M3.1-Flash': 'mmodel',
+  'MiMo-V2.6-Pro': 'xmodel',
+};
+
+/**
+ * 把桥接模型 id 转成桌面端 submitRich 接受的 modelKey
+ * 内置模型走桌面 modelKey；自定义 provider 模型转为 byok:<provider>/<url-encoded model>
+ * @param id - /model 或配置里保存的模型 id
+ * @returns 桌面端 modelKey；无法识别时原样返回
+ */
+export function toDesktopModelId(id: string): string {
+  const value = id.trim();
+  if (!value || value.startsWith('byok:')) return value;
+  const builtin = DESKTOP_BUILTIN_MODEL_KEYS[value];
+  if (builtin) return builtin;
+  if (Object.values(DESKTOP_BUILTIN_MODEL_KEYS).includes(value)) return value;
+  const slash = value.indexOf('/');
+  if (slash > 0 && slash < value.length - 1) {
+    const providerId = value.slice(0, slash);
+    const model = value.slice(slash + 1);
+    const encodedModel = /%2f/iu.test(model) ? model : encodeURIComponent(model);
+    return `byok:${providerId}/${encodedModel}`;
+  }
+  return value;
+}
+
 /** 清空模型目录缓存（仅供测试隔离使用） */
 export function clearModelCache(): void {
   cache = null;

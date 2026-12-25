@@ -527,7 +527,7 @@ console.log(result.ok, result.text);
 - 首条消息自动在桌面端创建「微信 (qwb)」任务（可经 `desktop.sessionTitle` 改名），后续消息续聊同一任务；`/new` 开始新任务。
 - `/bind` 列出桌面端最近任务并绑定（远程接管已有任务）；`/unbind` 解除绑定。
 - 回复在每轮结束时回传一次（不做逐字流式）；审批/追问只在微信提示「请到桌面端处理」（v1 不转发交互）。
-- `/model` 的微信侧选择按消息生效，桌面端 UI 的模型显示不会同步。
+- `/model` 的微信侧选择按消息生效，桌面端 UI 的模型显示不会同步；桥接会把内置模型名与自定义 provider id 转成桌面端 `modelKey`（自定义模型如 `magpie/auto/deepseek-flash` 会转为 `byok:magpie/auto%2Fdeepseek-flash`）。
 - 工作目录、长期记忆、人设文件仅 CLI 后端生效；桌面任务的工作区由桌面端自动创建（或在 `/bind` 的任务里）。
 - 附件走桌面 SDK 的 staging 通道：图片 ≤10MB，其他文件走分片上传（上限 100MB）。
 - 桌面端未运行/未授权时按失败提示处理，并提示重新发送（v1 不自动重放入站任务）。

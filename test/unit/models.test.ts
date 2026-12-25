@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn(() => 'Auto\n') }));
 
-import { clearModelCache, listModels } from '../../src/models.js';
+import { clearModelCache, listModels, toDesktopModelId } from '../../src/models.js';
 
 let root = '';
 
@@ -107,5 +107,25 @@ describe('listModels 配置目录按后端', () => {
     const opts = calls[calls.length - 1]?.[2] as { env: NodeJS.ProcessEnv };
     expect(opts.env.QODERCN_CONFIG_DIR).toBe(path.join(root, '.qoder-cn'));
     expect(opts.env.QODER_CONFIG_DIR).toBeUndefined();
+  });
+});
+
+describe('toDesktopModelId', () => {
+  it('自定义 provider 模型转为桌面 byok modelKey', () => {
+    expect(toDesktopModelId('magpie/auto/deepseek-flash')).toBe('byok:magpie/auto%2Fdeepseek-flash');
+    expect(toDesktopModelId('magpie/group/auto-kimi-flash')).toBe('byok:magpie/group%2Fauto-kimi-flash');
+  });
+
+  it('内置模型展示名映射到桌面 modelKey', () => {
+    expect(toDesktopModelId('Auto')).toBe('auto');
+    expect(toDesktopModelId('Qwen4-Max')).toBe('qmodel_latest');
+    expect(toDesktopModelId('DeepSeek-Flash')).toBe('dfmodel');
+  });
+
+  it('已是桌面 modelKey 或未知值原样返回', () => {
+    expect(toDesktopModelId('byok:magpie/auto%2Fdeepseek-flash')).toBe('byok:magpie/auto%2Fdeepseek-flash');
+    expect(toDesktopModelId('qmodel_latest')).toBe('qmodel_latest');
+    expect(toDesktopModelId('glm-9')).toBe('glm-9');
+    expect(toDesktopModelId('')).toBe('');
   });
 });

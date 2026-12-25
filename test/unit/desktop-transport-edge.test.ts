@@ -283,6 +283,31 @@ describe('失败清理与容错', () => {
     expect(ctx.submitInputs[0]!.model).toBe('glm-9');
   });
 
+  it('自定义模型 id 发送前转为桌面 byok modelKey', async () => {
+    const ctx = await setup({
+      taskId: 'tbyok',
+      controls: [{ activeTurn: { turnId: 'tbyok', state: 'completed' } }],
+    });
+    const result = await ctx.adapter.run({
+      prompt: 'x',
+      model: 'magpie/auto/deepseek-flash',
+      taskId: 'tbyok',
+    });
+    expect(result.ok).toBe(true);
+    expect(ctx.submitInputs[0]!.model).toBe('byok:magpie/auto%2Fdeepseek-flash');
+  });
+
+  it('desktop.model 里的自定义模型同样转为桌面 byok modelKey', async () => {
+    const ctx = await setup({
+      taskId: 'tbyokdef',
+      controls: [{ activeTurn: { turnId: 'tbyokdef', state: 'completed' } }],
+      modelDefault: 'magpie/group/auto-kimi-flash',
+    });
+    const result = await ctx.adapter.run({ prompt: 'x', taskId: 'tbyokdef' });
+    expect(result.ok).toBe(true);
+    expect(ctx.submitInputs[0]!.model).toBe('byok:magpie/group%2Fauto-kimi-flash');
+  });
+
   it('提前历史兜底只接受已完成消息，运行中不截断（W9）', async () => {
     let historyCalls = 0;
     const ctx = await setup({
