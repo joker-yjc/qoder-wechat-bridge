@@ -135,6 +135,28 @@ describe('失败清理与容错', () => {
     expect((discard[0]!.input as Record<string, unknown>).stageIds).toEqual(['stg-edge']);
   });
 
+  it('带附件时 APPLICATION_INVALID_REQUEST 不误判为模型拒绝', async () => {
+    const file = path.join(dir, 'a.txt');
+    fs.writeFileSync(file, 'hello');
+    const ctx = await setup({
+      taskId: 'tatt',
+      controls: [{}],
+      handlers: {
+        'chatSessions.submitRich': () => {
+          throw Object.assign(new Error('bad attachment'), { code: 'APPLICATION_INVALID_REQUEST' });
+        },
+      },
+    });
+    const result = await ctx.adapter.run({
+      prompt: 'x',
+      attachments: [file],
+      model: 'magpie/auto/deepseek-flash',
+      taskId: 'tatt',
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errorCode).toBe('APPLICATION_INVALID_REQUEST');
+  });
+
   it('命名失败不影响任务结果', async () => {
     const ctx = await setup({
       taskId: 'tn',

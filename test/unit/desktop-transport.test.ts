@@ -324,7 +324,9 @@ describe('附件 staging', () => {
     expect(chunkCalls.length).toBe(3);
     expect(chunkCalls[0]!.kind).toBe('file');
     expect(chunkCalls[0]!.name).toBe('big.bin');
-    expect(ctx.submitInputs[0]!.attachments).toEqual(['stg-2']);
+    expect(ctx.submitInputs[0]!.attachments).toEqual([
+      { type: 'staged', attachmentId: chunkCalls[0]!.attachmentId, stageId: 'stg-2' },
+    ]);
   });
   it('小图片走单发并携带 base64/sha256', async () => {
     const file = path.join(dir, 'a.png');
@@ -341,7 +343,9 @@ describe('附件 staging', () => {
     expect(stage.size).toBe(9);
     expect(String(stage.sha256)).toMatch(/^[0-9a-f]{64}$/);
     expect(String(stage.data)).toBe(Buffer.from('png-bytes').toString('base64'));
-    expect(ctx.submitInputs[0]!.attachments).toEqual(['stg-1']);
+    expect(ctx.submitInputs[0]!.attachments).toEqual([
+      { type: 'staged', attachmentId: stage.attachmentId, stageId: 'stg-1' },
+    ]);
   });
 
   it('staging 失败不提交并映射附件错误', async () => {

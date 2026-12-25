@@ -35,6 +35,13 @@ const FILE_MAX = 100 * 1024 * 1024;
 /** readControl 轮询间隔 */
 const POLL_INTERVAL_MS = 400;
 
+/** 桌面端 submitRich 接受的暂存附件引用 */
+interface StagedAttachmentRef {
+  type: 'staged';
+  attachmentId: string;
+  stageId: string;
+}
+
 /** 能力位 */
 const CAPABILITIES: AgentCapabilities = {
   modelSwitch: 'message',
@@ -321,8 +328,8 @@ async function stageAttachments(
   session: SessionRef,
   inputId: string,
   files: string[],
-): Promise<string[]> {
-  const staged: string[] = [];
+): Promise<StagedAttachmentRef[]> {
+  const staged: StagedAttachmentRef[] = [];
   for (const file of files) {
     let stat: fs.Stats;
     try {
@@ -353,7 +360,7 @@ async function stageAttachments(
         { timeoutMs: 120_000 },
       );
       if (typeof out.stageId !== 'string') throw new SdkError('CHAT_SESSION_ATTACHMENT_INVALID');
-      staged.push(out.stageId);
+      staged.push({ type: 'staged', attachmentId: base.attachmentId, stageId: out.stageId });
       continue;
     }
     let offset = 0;
@@ -369,7 +376,7 @@ async function stageAttachments(
       if (typeof out.stageId === 'string') stageId = out.stageId;
     }
     if (!stageId) throw new SdkError('CHAT_SESSION_ATTACHMENT_INVALID');
-    staged.push(stageId);
+    staged.push({ type: 'staged', attachmentId: base.attachmentId, stageId });
   }
   return staged;
 }
@@ -500,7 +507,7 @@ export async function createDesktopAdapter(
       const messages = new Map<string, TrackedMessage>();
       let subscription: Awaited<ReturnType<ApplicationSdk['subscribe']>> | undefined;
       let turnId: string | undefined;
-      let staged: string[] = [];
+      let staged: StagedAttachmentRef[] = [];
       try {
         staged = await stageAttachments(conn, profile, session, input.taskId, input.attachments ?? []);
         input.onStart?.(() => {
@@ -534,9 +541,11 @@ export async function createDesktopAdapter(
             if (err instanceof SdkError) {
               if (
                 effectiveModel &&
-                ['CHAT_SESSION_MODEL_UNAVAILABLE', 'APPLICATION_INVALID_REQUEST'].includes(err.code)
+                (err.code === 'CHAT_SESSION_MODEL_UNAVAILABLE' ||
+                  (err.code === 'APPLICATION_INVALID_REQUEST' && staged.length === 0))
               ) {
                 // 需求 4.4：仅明确码判为模型拒绝，保留用户选择；先于续接降级，避免误清新绑定
+                // 带附件时 APPLICATION_INVALID_REQUEST 也可能来自附件校验，不能误判为模型拒绝
                 throw new SdkError('DESKTOP_MODEL_REJECTED', `model rejected: ${effectiveModel}`, err.source);
               }
               if (input.sessionId) {
@@ -707,7 +716,7 @@ export async function createDesktopAdapter(
           try {
             await conn.invoke(
               profile.methods.discardAttachments,
-              { session, inputId: input.taskId, stageIds: staged },
+              { session, inputId: input.taskId, stageIds: staged.map((item) => item.stageId) },
               { timeoutMs: 10_000 },
             );
           } catch {

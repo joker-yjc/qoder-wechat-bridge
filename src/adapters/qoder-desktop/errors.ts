@@ -58,6 +58,7 @@ const MESSAGES: Record<string, string> = {
   CHAT_SESSION_ATTACHMENT_INVALID: '附件内容无效：请更换文件后重试。',
   CHAT_SESSION_ATTACHMENT_CONFLICT: '附件上传冲突：请重试。',
   CHAT_SESSION_ATTACHMENT_EXPIRED: '附件上传已过期：请重试。',
+  APPLICATION_INVALID_REQUEST: '桌面端拒绝了本次请求参数：请确认桌面端与桥接版本匹配，或查看本机日志。',
   APPLICATION_INTERNAL: '桌面端内部错误：请稍后重试，或查看 Qoder CN 桌面端日志。',
   DESKTOP_MODEL_REJECTED: '所选模型在桌面端不可用（可能未启用或受策略限制）：请换个模型后重试，微信侧选择已保留。',
   DESKTOP_INTERRUPTED: '桌面端任务已被中断。',
